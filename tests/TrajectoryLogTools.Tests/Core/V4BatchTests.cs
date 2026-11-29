@@ -128,6 +128,38 @@ namespace TrajectoryLogTools.Tests
         }
 
         [Fact]
+        public void PlanFiles_ChosenFiles_FromSeveralFolders_EachOnce_InDateOrder()
+        {
+            using (var dir = new TempDir())
+            {
+                string outDir = dir.Sub("out");
+                string b = dir.Write("ward/day2/B_20261021091500.bin", LogBuilder.V51().Build());
+                string a = dir.Write("ward/day1/A_20261020081500.bin", LogBuilder.V51().Build());
+                string same = dir.Write("ward/day2/A_20261020081500.bin", LogBuilder.V51().Build());   // same name as a
+                string cbct = dir.Write("ward/day1/CBCT_20261020081000.bin", Cbct().Build());
+                string v4 = dir.Write("ward/day1/C_20261020101500.bin", LogBuilder.V40().Build());
+
+                var plan = V4Batch.PlanFiles(new[] { b, a, same, cbct, v4, b }, outDir, overwrite: false);
+
+                Assert.Equal(5, plan.Count);                                                 // b given twice: listed once
+                Assert.Equal(plan.OrderBy(i => i.Date).Select(i => i.Path), plan.Select(i => i.Path));
+                Assert.Equal(V4BatchState.Convert, plan.Single(i => i.Path == b).State);
+                Assert.Equal(V4BatchState.Convert, plan.Single(i => i.Path == a).State);
+                Assert.Equal(V4BatchState.DuplicateName, plan.Single(i => i.Path == same).State);   // can't both go to out/
+                Assert.Equal(V4BatchState.Convert, plan.Single(i => i.Path == cbct).State);         // chosen, so not left out
+                Assert.Equal(V4BatchState.NotV51, plan.Single(i => i.Path == v4).State);
+                // each shows its folder relative to the folder they share
+                Assert.Equal("day1", plan.Single(i => i.Path == a).RelativeDir);
+                Assert.Equal("day2", plan.Single(i => i.Path == b).RelativeDir);
+                Assert.True(plan.All(i => i.OutputPath == Path.Combine(outDir, i.FileName)));
+
+                // all from one folder: no folder shown
+                Assert.True(V4Batch.PlanFiles(new[] { a, cbct }, outDir, false).All(i => i.RelativeDir == ""));
+                Assert.Empty(V4Batch.PlanFiles(new string[0], outDir, false));
+            }
+        }
+
+        [Fact]
         public void Plan_RefusesTheLogsOwnFolder()
         {
             using (var dir = new TempDir())

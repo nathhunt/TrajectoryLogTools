@@ -93,6 +93,46 @@ namespace TrajectoryLogTools.Core
             return result;
         }
 
+        /// <summary>
+        /// The plan for files chosen one by one (each once, in date order), all going to
+        /// <paramref name="outputFolder"/>. They are not filtered (kV imaging logs are converted too: they
+        /// were picked), but two with the same file name still can't both go to one folder. When they come
+        /// from more than one folder, each shows its folder relative to the folder they share.
+        /// </summary>
+        public static List<V4BatchItem> PlanFiles(IEnumerable<string> paths, string outputFolder, bool overwrite)
+        {
+            List<LogFile> files = (paths ?? Enumerable.Empty<string>())
+                .Select(p => System.IO.Path.GetFullPath(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(p => LogFinder.Describe(p, null))
+                .OrderBy(f => f.Date).ThenBy(f => f.FullPath, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            List<string> dirs = files.Select(f => System.IO.Path.GetDirectoryName(f.FullPath)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (dirs.Count > 1)
+            {
+                string root = CommonFolder(dirs);
+                foreach (LogFile f in files)
+                {
+                    string dir = System.IO.Path.GetDirectoryName(f.FullPath);
+                    f.RelativeDir = root == null ? dir : LogFinder.RelativePath(root, dir);
+                }
+            }
+            return Plan(files, outputFolder, overwrite, includeImaging: true);
+        }
+
+        /// <summary>The deepest folder all of <paramref name="dirs"/> are in (null: none, e.g. different drives).</summary>
+        static string CommonFolder(List<string> dirs)
+        {
+            char[] seps = { System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar };
+            List<string[]> parts = dirs.Select(d => d.TrimEnd(seps).Split(seps)).ToList();
+            int n = 0;
+            while (parts.All(x => x.Length > n) && parts.All(x => string.Equals(x[n], parts[0][n], StringComparison.OrdinalIgnoreCase))) n++;
+            if (n == 0) return null;
+            string common = string.Join(System.IO.Path.DirectorySeparatorChar.ToString(), parts[0].Take(n));
+            if (common.Length == 0 || common.EndsWith(":")) common += System.IO.Path.DirectorySeparatorChar;   // "/" or "C:\"
+            return common;
+        }
+
         /// <summary>The plan for one file.</summary>
         public static V4BatchItem PlanOne(string path, string outputFolder, bool overwrite)
         {
