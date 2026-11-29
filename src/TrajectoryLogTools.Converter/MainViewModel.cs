@@ -1,5 +1,5 @@
 // MainViewModel.cs - the converter's one window: where the logs come from (the default folder,
-// filtered by treatment date and time, or one file), the compact list of what will be converted,
+// filtered by treatment date and time, or files chosen one by one), the compact list of what will be converted,
 // where they go, and Convert. The plan and the conversion are TrajectoryLogTools.Core.V4Batch.
 
 using System;
@@ -62,13 +62,14 @@ namespace TrajectoryLogTools.Converter
         ConverterSettings _settings;
 
         // ---- where from ----
-        /// <summary>True: the logs of the input folder (filtered); false: one file.</summary>
+        /// <summary>True: the logs of the input folder (filtered); false: the files chosen (<see cref="ChosenFiles"/>).</summary>
         [ObservableProperty] private bool _folderMode = true;
         [ObservableProperty] private string _inputFolder = "";
         [ObservableProperty] private bool _includeSubfolders;
         /// <summary>Leave kV imaging (CBCT) logs out (they stay listed under the logs that won't be converted).</summary>
         [ObservableProperty] private bool _leaveOutImaging = true;
-        [ObservableProperty] private string _singleFile = "";
+        /// <summary>The logs chosen with Choose files… / Add files… (or dropped on the window), each once.</summary>
+        public ObservableCollection<string> ChosenFiles { get; } = new ObservableCollection<string>();
         public LogFilter Filter { get; } = new LogFilter();
 
         // ---- where to ----
@@ -155,7 +156,45 @@ namespace TrajectoryLogTools.Converter
         partial void OnInputFolderChanged(string value) { OnPropertyChanged(nameof(InputIsDefault)); Refresh(); }
         partial void OnIncludeSubfoldersChanged(bool value) { Refresh(); }
         partial void OnLeaveOutImagingChanged(bool value) { Refresh(); }
-        partial void OnSingleFileChanged(string value) { Refresh(); }
+
+        /// <summary>"3 files chosen, from 2 folders" (or what to do when none are).</summary>
+        public string ChosenFilesText
+        {
+            get
+            {
+                if (ChosenFiles.Count == 0) return "No files chosen yet.";
+                if (ChosenFiles.Count == 1) return ChosenFiles[0];
+                int folders = ChosenFiles.Select(f => Path.GetDirectoryName(f)).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+                return ChosenFiles.Count + " files chosen" + (folders == 1 ? ", in " + Path.GetDirectoryName(ChosenFiles[0]) : ", from " + folders + " folders");
+            }
+        }
+
+        public bool HasChosenFiles { get { return ChosenFiles.Count > 0; } }
+
+        /// <summary>Replaces (or, with <paramref name="add"/>, adds to) the chosen files and switches to them.</summary>
+        public void ChooseFiles(IEnumerable<string> paths, bool add)
+        {
+            var list = (paths ?? Enumerable.Empty<string>()).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+            if (list.Count == 0) return;
+            if (!add) ChosenFiles.Clear();
+            foreach (string p in list)
+            {
+                string full;
+                try { full = Path.GetFullPath(p.Trim().Trim('"')); }
+                catch (Exception ex) { AppLog.Warn("A chosen file was left out, its path isn't valid: " + p, ex); continue; }
+                if (!ChosenFiles.Any(f => string.Equals(f, full, StringComparison.OrdinalIgnoreCase))) ChosenFiles.Add(full);
+            }
+            AppLog.Activity((add ? "Added files: " : "Chose files: ") + list.Count + ", now " + ChosenFiles.Count + " chosen");
+            ChosenChanged();
+            if (FolderMode) FolderMode = false;   // refreshes
+            else Refresh();
+        }
+
+        void ChosenChanged()
+        {
+            OnPropertyChanged(nameof(ChosenFilesText));
+            OnPropertyChanged(nameof(HasChosenFiles));
+        }
         partial void OnOutputFolderChanged(string value) { OnPropertyChanged(nameof(OutputIsDefault)); Refresh(); }
         partial void OnOverwriteChanged(bool value) { Refresh(); }
         partial void OnShowSkippedChanged(bool value) { FillRows(); }
@@ -173,7 +212,8 @@ namespace TrajectoryLogTools.Converter
             int version = ++_searchVersion;
             IsDone = false;
             Result = "";
-            string input = (InputFolder ?? "").Trim().Trim('"'), output = (OutputFolder ?? "").Trim().Trim('"'), single = (SingleFile ?? "").Trim().Trim('"');
+            string input = (InputFolder ?? "").Trim().Trim('"'), output = (OutputFolder ?? "").Trim().Trim('"');
+            List<string> chosen = ChosenFiles.ToList();
             bool folderMode = FolderMode, subfolders = IncludeSubfolders, overwrite = Overwrite, includeImaging = !LeaveOutImaging;
             var settings = new FindSettings { FolderMode = true, Input = input, IncludeSubfolders = subfolders, Output = output };
             string error = folderMode ? Filter.ApplyTo(settings) : null;
@@ -185,8 +225,13 @@ namespace TrajectoryLogTools.Converter
             else if (output.Length == 0) problem = "Choose the output folder (the default is set in Settings).";
             else if (folderMode && input.Length == 0) problem = "Choose the input folder (the default is set in Settings).";
             else if (folderMode && !Directory.Exists(input)) problem = "The input folder was not found: " + input;
-            else if (!folderMode && single.Length == 0) problem = "Choose the log to convert.";
-            else if (!folderMode && !System.IO.File.Exists(single)) problem = "The file was not found: " + single;
+            else if (!folderMode && chosen.Count == 0) problem = "Choose the logs to convert (Choose files…; several can be selected).";
+            else if (!folderMode && chosen.Any(f => !System.IO.File.Exists(f)))
+            {
+                List<string> missing = chosen.Where(f => !System.IO.File.Exists(f)).ToList();
+                problem = (missing.Count == 1 ? "A chosen file was not found: " + missing[0]
+                                              : missing.Count + " chosen files were not found, e.g. " + missing[0]) + " (choose the files again)";
+            }
             if (problem == null)
             {
                 IsSearching = true;
@@ -194,7 +239,7 @@ namespace TrajectoryLogTools.Converter
                 {
                     plan = await Task.Run(() =>
                     {
-                        if (!folderMode) return new List<V4BatchItem> { V4Batch.PlanOne(single, output, overwrite) };
+                        if (!folderMode) return V4Batch.PlanFiles(chosen, output, overwrite);
                         List<LogFile> found = LogFinder.Find(settings, unreadable);
                         cts.Token.ThrowIfCancellationRequested();
                         return V4Batch.Plan(found, output, overwrite, includeImaging);
@@ -205,7 +250,7 @@ namespace TrajectoryLogTools.Converter
                 {
                     problem = ex.Message;
                     AppLog.Error("Finding the logs to convert failed: " + ex.Message, ex,
-                                 "Mode", folderMode ? "folder" : "one file", "Input", folderMode ? input : single, "Include subfolders", subfolders, "Output folder", output);
+                                 "Mode", folderMode ? "folder" : "chosen files", "Input", folderMode ? input : string.Join("; ", chosen), "Include subfolders", subfolders, "Output folder", output);
                 }
                 finally { if (version == _searchVersion) IsSearching = false; }
             }
@@ -267,7 +312,7 @@ namespace TrajectoryLogTools.Converter
         [RelayCommand] void CollapseList() { ListExpanded = false; }
 
         // =========================================================================================
-        // Folders and file
+        // Folders and files
         // =========================================================================================
 
         [RelayCommand]
@@ -287,13 +332,29 @@ namespace TrajectoryLogTools.Converter
         [RelayCommand] void DefaultInput() { InputFolder = _settings.InputFolder ?? ""; }
         [RelayCommand] void DefaultOutput() { OutputFolder = _settings.OutputFolder ?? ""; }
 
+        string ChooseFrom { get { return ChosenFiles.Count > 0 ? ChosenFiles[ChosenFiles.Count - 1] : InputFolder; } }
+
+        /// <summary>Choose the logs to convert (several can be selected: Ctrl or Shift + click); replaces the files chosen before.</summary>
         [RelayCommand]
-        void PickFile()
+        void PickFiles()
         {
-            string p = Dialogs.OpenFile("Log to convert", Dialogs.BinFilter, SingleFile.Length > 0 ? SingleFile : InputFolder);
-            if (p == null) return;
-            FolderMode = false;
-            SingleFile = p;
+            ChooseFiles(Dialogs.OpenFiles("Logs to convert (select several with Ctrl or Shift + click)", Dialogs.BinFilter, ChooseFrom), add: false);
+        }
+
+        /// <summary>Add more logs to the chosen ones, e.g. from another folder.</summary>
+        [RelayCommand]
+        void AddFiles()
+        {
+            ChooseFiles(Dialogs.OpenFiles("Logs to add (select several with Ctrl or Shift + click)", Dialogs.BinFilter, ChooseFrom), add: true);
+        }
+
+        [RelayCommand]
+        void ClearFiles()
+        {
+            if (ChosenFiles.Count == 0) return;
+            ChosenFiles.Clear();
+            ChosenChanged();
+            Refresh();
         }
 
         [RelayCommand] void OpenOutput() { Dialogs.OpenFolder((OutputFolder ?? "").Trim().Trim('"')); }
@@ -335,7 +396,7 @@ namespace TrajectoryLogTools.Converter
             ConvertCommand.NotifyCanExecuteChanged();
             int ok = 0, failed = 0, skipped = 0;
             bool overwrite = Overwrite;
-            string from = FolderMode ? (InputFolder ?? "").Trim().Trim('"') + (IncludeSubfolders ? " (with subfolders)" : "") : (SingleFile ?? "").Trim().Trim('"');
+            string from = FolderMode ? (InputFolder ?? "").Trim().Trim('"') + (IncludeSubfolders ? " (with subfolders)" : "") : (ChosenFiles.Count == 1 ? ChosenFiles[0] : ChosenFiles.Count + " chosen files");
             var notConverted = _all.Where(r => !(r.Include && r.CanConvert)).ToList();
             AppLog.Info("Convert " + todo.Count + (todo.Count == 1 ? " log" : " logs") + " to v4.0" +
                         Environment.NewLine + "from " + from + (FolderMode && Filter.IsActive ? ", " + Filter.Describe() : "") +

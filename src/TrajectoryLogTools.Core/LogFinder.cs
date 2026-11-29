@@ -183,7 +183,7 @@ namespace TrajectoryLogTools.Core
                                                      StringComparison.OrdinalIgnoreCase);
         }
 
-        static string RelativePath(string root, string dir)
+        public static string RelativePath(string root, string dir)
         {
             string r = Normalize(root), d = Normalize(dir);
             if (string.Equals(r, d, StringComparison.OrdinalIgnoreCase)) return "";

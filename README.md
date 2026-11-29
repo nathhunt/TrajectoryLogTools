@@ -259,7 +259,11 @@ writes files.
 v5.1 logs to v4.0 and nothing else:
 * **From:** the logs in the default input folder (optionally with subfolders), filtered by when
   they were treated, as in Add from folder: a period (start date and time to end date and time)
-  and / or times of day on every day. Or **one file**, chosen with *Choose file…*.
+  and / or times of day on every day. Or **chosen files**: *Choose files…* selects one or more logs
+  at once (Ctrl or Shift + click), *Add files…* adds more (e.g. from another folder), *Clear*
+  starts again, and logs dropped on the window are added too. Chosen files aren't filtered (a kV
+  imaging log you pick is converted); when they come from more than one folder, the list shows each
+  one's folder, and two with the same file name can't both go to the output folder.
 * **The list** shows, compactly, every log that will be converted (treated, patient · plan ·
   fields, file, subfolder), each with a tick to leave it out, and a count. Logs that won't be
   converted are hidden unless asked for, with the reason: already v4.0, already in the output
