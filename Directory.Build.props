@@ -8,7 +8,7 @@
     <Deterministic>true</Deterministic>
     <Company>TrajectoryLogTools</Company>
     <Product>Trajectory Log Tools</Product>
-    <Version>1.1.2</Version>
+    <Version>1.1.3</Version>
     <!-- Lets the WPF app build (not run) on Linux / macOS too. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
