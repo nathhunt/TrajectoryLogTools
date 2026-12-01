@@ -84,7 +84,7 @@ namespace TrajectoryLogTools.Converter
         [ObservableProperty] private bool _showSkipped;
         /// <summary>The list fills the window (From / To hidden), for reviewing a long list.</summary>
         [ObservableProperty]
-        [NotifyPropertyChangedFor(nameof(ExpandIcon), nameof(ExpandText))]
+        [NotifyPropertyChangedFor(nameof(ExpandIcon), nameof(ExpandText), nameof(ShowFromTo), nameof(ShowFolded))]
         private bool _listExpanded;
         public string ExpandIcon { get { return ListExpanded ? "\uE73F" : "\uE740"; } }   // back to window / full screen
         public string ExpandText { get { return ListExpanded ? "Show From / To" : "Expand list"; } }
@@ -94,28 +94,35 @@ namespace TrajectoryLogTools.Converter
 
         // ---- converting ----
         [ObservableProperty]
-        [NotifyPropertyChangedFor(nameof(ShowPanel), nameof(Title), nameof(TaskbarState), nameof(TaskbarValue))]
+        [NotifyPropertyChangedFor(nameof(ShowPanel), nameof(Title), nameof(TaskbarState), nameof(TaskbarValue), nameof(ShowFromTo), nameof(ShowFolded))]
         private bool _isBusy;
         [ObservableProperty] private double _progress;
         /// <summary>A one-line summary of the last conversion (for the app log).</summary>
         [ObservableProperty] private string _result = "";
         /// <summary>A conversion has finished and its result panel is showing.</summary>
         [ObservableProperty]
-        [NotifyPropertyChangedFor(nameof(ShowPanel), nameof(TaskbarState), nameof(TaskbarValue))]
+        [NotifyPropertyChangedFor(nameof(ShowPanel), nameof(TaskbarState), nameof(TaskbarValue), nameof(ShowFromTo), nameof(ShowFolded))]
         private bool _isDone;
 
         // the status panel above the buttons: progress while converting, then the result
         [ObservableProperty] private string _panelTitle = "";
-        [ObservableProperty] private string _panelFile = "";
-        [ObservableProperty] private string _panelPercent = "";
+        /// <summary>After the title: "35 % · 6 converted · 0 failed", or "in 0:14 · details in the log".</summary>
         [ObservableProperty] private string _panelDetail = "";
-        [ObservableProperty] private string _panelElapsed = "";
+        /// <summary>The tooltip of the status: the output folder, or the app log's path when any failed.</summary>
+        [ObservableProperty] private string _panelTooltip = "";
         /// <summary>"running", "ok", "failed" or "cancelled": the panel's colour and icon.</summary>
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(PanelIcon), nameof(TaskbarState))]
         private string _panelKind = "running";
         public string PanelIcon { get { return PanelKind == "ok" ? "\uE73E" : PanelKind == "failed" ? "\uE7BA" : "\uE711"; } }   // check, warning, cross
         public bool ShowPanel { get { return IsBusy || IsDone; } }
+
+        // While converting and after, From and To fold to one line (FromSummary, ToSummary) so the list
+        // has the room; Edit (or closing the result) opens them again.
+        public bool ShowFromTo { get { return !ListExpanded && !ShowPanel; } }
+        public bool ShowFolded { get { return !ListExpanded && ShowPanel; } }
+        [ObservableProperty] private string _fromSummary = "";
+        [ObservableProperty] private string _toSummary = "";
         /// <summary>The bar, in parts: converted (or skipped), failed, not yet done.</summary>
         [ObservableProperty] private GridLength _barDone = new GridLength(0, GridUnitType.Star);
         [ObservableProperty] private GridLength _barFailed = new GridLength(0, GridUnitType.Star);
@@ -453,6 +460,9 @@ namespace TrajectoryLogTools.Converter
 
             var todo = _all.Where(r => r.Include && r.CanConvert).ToList();
             ClearResult();
+            FromSummary = FolderMode ? (InputFolder ?? "").Trim().Trim('"') + (IncludeSubfolders ? " (with subfolders)" : "") + (Filter.IsActive ? " · " + Filter.Describe() : "")
+                                     : ChosenFilesText;
+            ToSummary = output;
             _cancel = false;
             IsCancelling = false;
             _doneCount = 0;
@@ -527,10 +537,9 @@ namespace TrajectoryLogTools.Converter
         {
             PanelKind = "running";
             PanelTitle = "Converting " + Math.Min(_doneCount + 1, _totalCount) + " of " + _totalCount + "…";
-            if (current != null) PanelFile = current.File;
-            PanelPercent = Math.Round(100.0 * _doneCount / Math.Max(1, _totalCount)) + " %";
-            PanelDetail = (IsCancelling ? "Cancelling after this log… · " : "") + ok + " converted · " + failed + " failed" + (skipped > 0 ? " · " + skipped + " skipped" : "");
-            PanelElapsed = "";
+            PanelDetail = (IsCancelling ? "cancelling after this log · " : "") + Math.Round(100.0 * _doneCount / Math.Max(1, _totalCount)) + " % · " +
+                          ok + " converted · " + failed + " failed" + (skipped > 0 ? " · " + skipped + " skipped" : "");
+            PanelTooltip = current != null ? "Converting " + current.File : PanelTooltip;
             SetBar(ok + skipped, failed, _totalCount - _doneCount);
             OnPropertyChanged(nameof(Title));
         }
@@ -538,9 +547,7 @@ namespace TrajectoryLogTools.Converter
         void ShowFinished(bool cancelled, int ok, int failed, int skipped, int total, string output, TimeSpan took)
         {
             FailedCount = failed;
-            PanelFile = "";
-            PanelPercent = "";
-            PanelElapsed = "in " + Elapsed(took);
+
             string extra = (skipped > 0 ? ", " + skipped + " skipped" : "") + (failed > 0 ? ", " + failed + " failed" : "");
             if (cancelled)
             {
@@ -557,7 +564,8 @@ namespace TrajectoryLogTools.Converter
                 PanelKind = "ok";
                 PanelTitle = "Finished: " + (ok == 1 ? "1 log converted" : ok + " logs converted") + (skipped > 0 ? ", " + skipped + " skipped" : "");
             }
-            PanelDetail = failed > 0 ? "Details in the log: " + AppLog.FilePath : "To " + output;
+            PanelDetail = "in " + Elapsed(took) + (failed > 0 ? " · details in the log" : "");
+            PanelTooltip = failed > 0 ? "Details in the log: " + AppLog.FilePath : "Written to " + output;
             SetBar(ok + skipped, failed, total - ok - skipped - failed);
         }
 
@@ -580,7 +588,7 @@ namespace TrajectoryLogTools.Converter
             if (!IsBusy || _cancel) return;
             _cancel = true;
             IsCancelling = true;
-            PanelDetail = "Cancelling after this log… · " + PanelDetail;
+            PanelDetail = "cancelling after this log · " + PanelDetail;
             AppLog.Activity("Conversion cancelled by the user");
         }
 
