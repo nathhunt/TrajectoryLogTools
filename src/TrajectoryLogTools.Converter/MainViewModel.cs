@@ -38,8 +38,10 @@ namespace TrajectoryLogTools.Converter
         /// <summary>Ticked: convert it (logs that can't be converted can't be ticked).</summary>
         [ObservableProperty] private bool _include;
         [ObservableProperty] private string _status;
-        /// <summary>"neutral", "ok", "caution" or "critical".</summary>
+        /// <summary>"neutral", "running", "ok", "caution" or "critical".</summary>
         [ObservableProperty] private string _statusKind = "neutral";
+        /// <summary>Being converted now (highlighted, and kept in view).</summary>
+        [ObservableProperty] private bool _isCurrent;
 
         public LogRow(V4BatchItem item)
         {
@@ -82,7 +84,7 @@ namespace TrajectoryLogTools.Converter
         [ObservableProperty] private bool _showSkipped;
         /// <summary>The list fills the window (From / To hidden), for reviewing a long list.</summary>
         [ObservableProperty]
-        [NotifyPropertyChangedFor(nameof(ExpandIcon), nameof(ExpandText))]
+        [NotifyPropertyChangedFor(nameof(ExpandIcon), nameof(ExpandText), nameof(ShowFromTo), nameof(ShowFolded))]
         private bool _listExpanded;
         public string ExpandIcon { get { return ListExpanded ? "\uE73F" : "\uE740"; } }   // back to window / full screen
         public string ExpandText { get { return ListExpanded ? "Show From / To" : "Expand list"; } }
@@ -91,12 +93,73 @@ namespace TrajectoryLogTools.Converter
         [ObservableProperty] private string _message = "";
 
         // ---- converting ----
-        [ObservableProperty] private bool _isBusy;
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(ShowPanel), nameof(Title), nameof(TaskbarState), nameof(TaskbarValue), nameof(ShowFromTo), nameof(ShowFolded))]
+        private bool _isBusy;
         [ObservableProperty] private double _progress;
+        /// <summary>A one-line summary of the last conversion (for the app log).</summary>
         [ObservableProperty] private string _result = "";
-        [ObservableProperty] private bool _isDone;
+        /// <summary>A conversion has finished and its result panel is showing.</summary>
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(ShowPanel), nameof(TaskbarState), nameof(TaskbarValue), nameof(ShowFromTo), nameof(ShowFolded))]
+        private bool _isDone;
 
-        public string Title { get; } = "Trajectory Log Converter " + AppVersion.Version;
+        // the status panel above the buttons: progress while converting, then the result
+        [ObservableProperty] private string _panelTitle = "";
+        /// <summary>After the title: "35 % · 6 converted · 0 failed", or "in 0:14 · details in the log".</summary>
+        [ObservableProperty] private string _panelDetail = "";
+        /// <summary>The tooltip of the status: the output folder, or the app log's path when any failed.</summary>
+        [ObservableProperty] private string _panelTooltip = "";
+        /// <summary>"running", "ok", "failed" or "cancelled": the panel's colour and icon.</summary>
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(PanelIcon), nameof(TaskbarState))]
+        private string _panelKind = "running";
+        public string PanelIcon { get { return PanelKind == "ok" ? "\uE73E" : PanelKind == "failed" ? "\uE7BA" : "\uE711"; } }   // check, warning, cross
+        public bool ShowPanel { get { return IsBusy || IsDone; } }
+
+        // While converting and after, From and To fold to one line (FromSummary, ToSummary) so the list
+        // has the room; Edit (or closing the result) opens them again.
+        public bool ShowFromTo { get { return !ListExpanded && !ShowPanel; } }
+        public bool ShowFolded { get { return !ListExpanded && ShowPanel; } }
+        [ObservableProperty] private string _fromSummary = "";
+        [ObservableProperty] private string _toSummary = "";
+        /// <summary>The bar, in parts: converted (or skipped), failed, not yet done.</summary>
+        [ObservableProperty] private GridLength _barDone = new GridLength(0, GridUnitType.Star);
+        [ObservableProperty] private GridLength _barFailed = new GridLength(0, GridUnitType.Star);
+        [ObservableProperty] private GridLength _barLeft = new GridLength(1, GridUnitType.Star);
+        [ObservableProperty] private bool _isCancelling;
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(ShowFailedText))]
+        private bool _failedOnly;
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(ShowFailedText), nameof(HasFailed))]
+        private int _failedCount;
+        public bool HasFailed { get { return FailedCount > 0; } }
+        public string ShowFailedText { get { return FailedOnly ? "Show all" : "Show failed (" + FailedCount + ")"; } }
+        /// <summary>Raised when a conversion ends (the window flashes in the taskbar if it isn't in front).</summary>
+        public event EventHandler Finished;
+        /// <summary>Raised when the row being converted changes (the window scrolls it into view).</summary>
+        public event EventHandler<LogRow> CurrentRowChanged;
+        HashSet<LogRow> _failedRows = new HashSet<LogRow>();
+        bool _cancel;
+        int _doneCount, _totalCount;
+
+        string BaseTitle { get; } = "Trajectory Log Converter " + AppVersion.Version;
+        /// <summary>"Converting 3/7 – Trajectory Log Converter 1.1.2" while converting, so it shows from another window.</summary>
+        public string Title { get { return IsBusy && _totalCount > 0 ? "Converting " + Math.Min(_doneCount + 1, _totalCount) + "/" + _totalCount + " – " + BaseTitle : BaseTitle; } }
+
+        /// <summary>The taskbar button: fills as it goes, red at the end if anything failed.</summary>
+        public System.Windows.Shell.TaskbarItemProgressState TaskbarState
+        {
+            get
+            {
+                if (IsBusy) return System.Windows.Shell.TaskbarItemProgressState.Normal;
+                if (IsDone && PanelKind == "failed") return System.Windows.Shell.TaskbarItemProgressState.Error;
+                return System.Windows.Shell.TaskbarItemProgressState.None;
+            }
+        }
+        public double TaskbarValue { get { return IsBusy ? Progress / 100.0 : 1.0; } }
+        partial void OnProgressChanged(double value) { OnPropertyChanged(nameof(TaskbarValue)); }
 
         /// <summary>Version, and where and on what the app is running (handy when checking a new workstation).</summary>
         public string EnvironmentText { get { return AppVersion.EnvironmentText; } }
@@ -210,8 +273,7 @@ namespace TrajectoryLogTools.Converter
             _searchCts?.Cancel();
             var cts = _searchCts = new CancellationTokenSource();
             int version = ++_searchVersion;
-            IsDone = false;
-            Result = "";
+            ClearResult();
             string input = (InputFolder ?? "").Trim().Trim('"'), output = (OutputFolder ?? "").Trim().Trim('"');
             List<string> chosen = ChosenFiles.ToList();
             bool folderMode = FolderMode, subfolders = IncludeSubfolders, overwrite = Overwrite, includeImaging = !LeaveOutImaging;
@@ -232,6 +294,10 @@ namespace TrajectoryLogTools.Converter
                 problem = (missing.Count == 1 ? "A chosen file was not found: " + missing[0]
                                               : missing.Count + " chosen files were not found, e.g. " + missing[0]) + " (choose the files again)";
             }
+            AppLog.Debug("Listing the logs to convert", "Mode", folderMode ? "folder" : "chosen files", "Input", folderMode ? input : string.Join("; ", chosen),
+                         "Include subfolders", subfolders, "Filter", folderMode && Filter.IsActive ? Filter.Describe() : "(none)", "Output folder", output,
+                         "Replace", overwrite, "Leave out kV imaging", !includeImaging, "Problem", problem ?? "(none)");
+            var listClock = System.Diagnostics.Stopwatch.StartNew();
             if (problem == null)
             {
                 IsSearching = true;
@@ -254,10 +320,11 @@ namespace TrajectoryLogTools.Converter
                 }
                 finally { if (version == _searchVersion) IsSearching = false; }
             }
-            if (version != _searchVersion) return;   // a newer search has started
+            if (version != _searchVersion) { AppLog.Debug("(that list was replaced by a newer one)"); return; }   // a newer search has started
+            AppLog.Debug("Listed " + (plan?.Count ?? 0) + " log(s) in " + listClock.ElapsedMilliseconds + " ms");
 
             _all = (plan ?? new List<V4BatchItem>()).OrderBy(i => i.Date).Select(i => new LogRow(i)).ToList();
-            foreach (LogRow r in _all) r.PropertyChanged += (s, e) => { if (e.PropertyName == nameof(LogRow.Include)) Counts(); };
+            foreach (LogRow r in _all) r.PropertyChanged += (s, e) => { if (e.PropertyName == nameof(LogRow.Include)) { Counts(); if (!IsBusy) ClearResult(); } };
             FillRows();
             if (problem != null) ListSummary = problem;
             else if (_all.Count == 0) ListSummary = folderMode ? "No logs found" + (Filter.IsActive ? " for this filter." : ".") : "";
@@ -292,7 +359,8 @@ namespace TrajectoryLogTools.Converter
         void FillRows()
         {
             Rows.Clear();
-            foreach (LogRow r in _all.Where(r => ShowSkipped || r.CanConvert)) Rows.Add(r);
+            if (FailedOnly) { foreach (LogRow r in _all.Where(_failedRows.Contains)) Rows.Add(r); }
+            else foreach (LogRow r in _all.Where(r => ShowSkipped || r.CanConvert)) Rows.Add(r);
             OnPropertyChanged(nameof(ShowSkippedText));
         }
 
@@ -391,10 +459,20 @@ namespace TrajectoryLogTools.Converter
             }
 
             var todo = _all.Where(r => r.Include && r.CanConvert).ToList();
-            IsBusy = true;
-            IsDone = false;
-            ConvertCommand.NotifyCanExecuteChanged();
+            ClearResult();
+            FromSummary = FolderMode ? (InputFolder ?? "").Trim().Trim('"') + (IncludeSubfolders ? " (with subfolders)" : "") + (Filter.IsActive ? " · " + Filter.Describe() : "")
+                                     : ChosenFilesText;
+            ToSummary = output;
+            _cancel = false;
+            IsCancelling = false;
+            _doneCount = 0;
+            _totalCount = todo.Count;
+            foreach (LogRow r in todo) { r.Status = "Waiting"; r.StatusKind = "neutral"; }
             int ok = 0, failed = 0, skipped = 0;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            ShowRunning(null, ok, failed, skipped);
+            IsBusy = true;
+            ConvertCommand.NotifyCanExecuteChanged();
             bool overwrite = Overwrite;
             string from = FolderMode ? (InputFolder ?? "").Trim().Trim('"') + (IncludeSubfolders ? " (with subfolders)" : "") : (ChosenFiles.Count == 1 ? ChosenFiles[0] : ChosenFiles.Count + " chosen files");
             var notConverted = _all.Where(r => !(r.Include && r.CanConvert)).ToList();
@@ -405,10 +483,16 @@ namespace TrajectoryLogTools.Converter
                         (notConverted.Count > 0 ? Environment.NewLine + "Not converted: " + notConverted.Count + " (" +
                             string.Join(", ", notConverted.GroupBy(r => r.CanConvert ? "unticked" : r.Item.Reason).Select(g => g.Count() + " " + g.Key)) + ")" : ""));
             var logLines = new List<string>();
+            int cancelledAt = -1;
             for (int i = 0; i < todo.Count; i++)
             {
+                if (_cancel) { cancelledAt = i; break; }   // between files: none is left half-written
                 LogRow row = todo[i];
                 row.Status = "Converting…";
+                row.StatusKind = "running";
+                row.IsCurrent = true;
+                CurrentRowChanged?.Invoke(this, row);
+                ShowRunning(row, ok, failed, skipped);
                 var lines = new List<string>();
                 V4BatchItem item = row.Item;
                 ExportOutcome outcome;
@@ -426,18 +510,109 @@ namespace TrajectoryLogTools.Converter
                 {
                     case ExportOutcome.Done: row.Status = "Converted"; row.StatusKind = "ok"; ok++; break;
                     case ExportOutcome.Skipped: row.Status = "Skipped: " + detail; row.StatusKind = "neutral"; skipped++; break;
-                    default: row.Status = "Failed: " + detail; row.StatusKind = "critical"; failed++; break;
+                    default: row.Status = "Failed: " + detail; row.StatusKind = "critical"; failed++; _failedRows.Add(row); break;
                 }
+                row.IsCurrent = false;
                 logLines.AddRange(lines.Count > 0 ? lines : new List<string> { row.Status + "  " + item.Path });
+                _doneCount = i + 1;
                 Progress = 100.0 * (i + 1) / todo.Count;
+                ShowRunning(null, ok, failed, skipped);
             }
-            Result = ok + " converted" + (skipped > 0 ? ", " + skipped + " skipped" : "") + (failed > 0 ? ", " + failed + " failed" : "") + "." +
-                     (failed > 0 ? " The details are in the log (Settings > Logs > Open)." : "");
-            AppLog.Info("Conversion finished: " + Result, logLines);
+            if (cancelledAt >= 0)
+                foreach (LogRow r in todo.Skip(cancelledAt)) { r.Status = "Not converted (cancelled)"; r.StatusKind = "caution"; }
+            clock.Stop();
+
+            Result = (cancelledAt >= 0 ? "Cancelled: " + ok + " of " + todo.Count + " converted" : ok + " converted") +
+                     (skipped > 0 ? ", " + skipped + " skipped" : "") + (failed > 0 ? ", " + failed + " failed" : "") + ".";
+            AppLog.Info("Conversion finished: " + Result + " (" + Elapsed(clock.Elapsed) + ")", logLines);
+            foreach (LogRow r in todo) r.Include = false;   // done; a later Convert won't repeat them (before IsDone: ticks clear the result)
+            ShowFinished(cancelledAt >= 0, ok, failed, skipped, todo.Count, output, clock.Elapsed);
             IsBusy = false;
             IsDone = true;
-            foreach (LogRow r in todo) r.Include = false;   // done; a later Convert won't repeat them
             ConvertCommand.NotifyCanExecuteChanged();
+            Finished?.Invoke(this, EventArgs.Empty);
+        }
+
+        void ShowRunning(LogRow current, int ok, int failed, int skipped)
+        {
+            PanelKind = "running";
+            PanelTitle = "Converting " + Math.Min(_doneCount + 1, _totalCount) + " of " + _totalCount + "…";
+            PanelDetail = (IsCancelling ? "cancelling after this log · " : "") + Math.Round(100.0 * _doneCount / Math.Max(1, _totalCount)) + " % · " +
+                          ok + " converted · " + failed + " failed" + (skipped > 0 ? " · " + skipped + " skipped" : "");
+            PanelTooltip = current != null ? "Converting " + current.File : PanelTooltip;
+            SetBar(ok + skipped, failed, _totalCount - _doneCount);
+            OnPropertyChanged(nameof(Title));
+        }
+
+        void ShowFinished(bool cancelled, int ok, int failed, int skipped, int total, string output, TimeSpan took)
+        {
+            FailedCount = failed;
+
+            string extra = (skipped > 0 ? ", " + skipped + " skipped" : "") + (failed > 0 ? ", " + failed + " failed" : "");
+            if (cancelled)
+            {
+                PanelKind = "cancelled";
+                PanelTitle = "Cancelled: " + ok + " of " + total + " converted" + extra;
+            }
+            else if (failed > 0)
+            {
+                PanelKind = "failed";
+                PanelTitle = "Finished: " + ok + " converted" + extra;
+            }
+            else
+            {
+                PanelKind = "ok";
+                PanelTitle = "Finished: " + (ok == 1 ? "1 log converted" : ok + " logs converted") + (skipped > 0 ? ", " + skipped + " skipped" : "");
+            }
+            PanelDetail = "in " + Elapsed(took) + (failed > 0 ? " · details in the log" : "");
+            PanelTooltip = failed > 0 ? "Details in the log: " + AppLog.FilePath : "Written to " + output;
+            SetBar(ok + skipped, failed, total - ok - skipped - failed);
+        }
+
+        void SetBar(int done, int failed, int left)
+        {
+            BarDone = new GridLength(Math.Max(0, done), GridUnitType.Star);
+            BarFailed = new GridLength(Math.Max(0, failed), GridUnitType.Star);
+            BarLeft = new GridLength(Math.Max(0, left), GridUnitType.Star);
+        }
+
+        static string Elapsed(TimeSpan t)
+        {
+            return t.TotalHours >= 1 ? ((int)t.TotalHours) + ":" + t.ToString("mm\\:ss") : ((int)t.TotalMinutes) + ":" + t.ToString("ss");
+        }
+
+        /// <summary>Stop after the log being converted (it is finished, so no file is left half-written).</summary>
+        [RelayCommand]
+        void Cancel()
+        {
+            if (!IsBusy || _cancel) return;
+            _cancel = true;
+            IsCancelling = true;
+            PanelDetail = "cancelling after this log · " + PanelDetail;
+            AppLog.Activity("Conversion cancelled by the user");
+        }
+
+        /// <summary>The list shows only the logs that failed, or everything again.</summary>
+        [RelayCommand]
+        void ToggleFailedOnly()
+        {
+            FailedOnly = !FailedOnly;
+            FillRows();
+        }
+
+        [RelayCommand] void DismissResult() { ClearResult(); }
+
+        /// <summary>Hides the result panel (and the failed-only list): something has changed since.</summary>
+        void ClearResult()
+        {
+            if (IsBusy) return;
+            IsDone = false;
+            Result = "";
+            bool wasFiltered = FailedOnly;
+            FailedOnly = false;
+            FailedCount = 0;
+            _failedRows.Clear();
+            if (wasFiltered) FillRows();
         }
     }
 }

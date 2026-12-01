@@ -32,6 +32,10 @@ namespace TrajectoryLogTools.Converter
         [ObservableProperty] private string _logFolder;
         [ObservableProperty] private int _logRetentionDays;
         public IReadOnlyList<KeyValuePair<int, string>> RetentionChoices { get { return AppLog.RetentionChoices; } }
+        /// <summary>Debug logging: off, for 1 or 7 days, until turned off (or as it is now).</summary>
+        [ObservableProperty] private int _debugChoice;
+        public IReadOnlyList<KeyValuePair<int, string>> DebugChoices { get; }
+        public string DebugNow { get { return AppLog.DebugEnabled ? "Debug logging is on now." : ""; } }
         public string LogWhere { get { return AppLog.WhereText; } }
         public string DefaultLogFolder { get { return AppLog.DefaultFolder; } }
 
@@ -69,6 +73,9 @@ namespace TrajectoryLogTools.Converter
             _showSkipped = settings.ShowSkipped;
             _logFolder = settings.LogFolder ?? "";
             _logRetentionDays = AppLog.RetentionChoices.Any(c => c.Key == settings.LogRetentionDays) ? settings.LogRetentionDays : AppLog.DefaultRetentionDays;
+            int selected;
+            DebugChoices = AppLog.DebugChoicesFor(settings.DebugLoggingUntil, DateTime.Now, out selected);
+            _debugChoice = selected;
         }
 
         [RelayCommand]
@@ -128,9 +135,12 @@ namespace TrajectoryLogTools.Converter
                               || Settings.LogRetentionDays != LogRetentionDays;
             Settings.LogFolder = (LogFolder ?? "").Trim().Trim('"');
             Settings.LogRetentionDays = LogRetentionDays;
+            DateTime? oldDebug = Settings.DebugLoggingUntil;
+            Settings.DebugLoggingUntil = AppLog.DebugUntilFor(DebugChoice, DateTime.Now, oldDebug);
             string error = Settings.Save();
-            if (error != null) { Dialogs.Warn(error); return false; }
+            if (error != null) { Settings.DebugLoggingUntil = oldDebug; Dialogs.Warn(error); return false; }
             if (logChanged) AppLog.Reconfigure(Settings.LogFolder, Settings.LogRetentionDays);
+            if (Settings.DebugLoggingUntil != oldDebug) AppLog.ConfigureDebug(Settings.DebugLoggingUntil, App.DebugForRun, ConverterSettings.FilePath);
             AppLog.Info("Settings saved to " + ConverterSettings.FilePath + Environment.NewLine +
                         System.Text.Json.JsonSerializer.Serialize(Settings, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
             return true;

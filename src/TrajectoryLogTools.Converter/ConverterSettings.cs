@@ -13,7 +13,8 @@
 //     "Overwrite": false,                              replace logs already in the output folder
 //     "ShowSkipped": false,                            show the logs that won't be converted
 //     "LogFolder": "",                                 the log folder; empty = the Logs folder beside the app
-//     "LogRetentionDays": 30                           logs older than this are deleted when the app starts
+//     "LogRetentionDays": 30,                          logs older than this are deleted when the app starts
+//     "DebugLoggingUntil": null                        debug logging on until then (null = off; 9999-12-31 = until turned off)
 //   }
 // A file from an earlier version, without some of these, gets their defaults.
 // The file is written by Settings > Save. It is not part of the deployed files, so redeploying the
@@ -51,6 +52,8 @@ namespace TrajectoryLogTools.Converter
         // ---- the log (Core.AppLog) ----
         public string LogFolder { get; set; } = "";
         public int LogRetentionDays { get; set; } = AppLog.DefaultRetentionDays;
+        /// <summary>Debug logging is on until then, for everyone (null = off; DateTime.MaxValue = until turned off).</summary>
+        public DateTime? DebugLoggingUntil { get; set; }
 
         /// <summary>The period's first day (today minus PeriodDays - 1).</summary>
         public DateTime PeriodStartDate(DateTime today) { return today.Date.AddDays(-(Math.Max(1, PeriodDays) - 1)); }

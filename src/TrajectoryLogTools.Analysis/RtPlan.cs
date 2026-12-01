@@ -176,10 +176,20 @@ namespace TrajectoryLogTools.Analysis
 
         public static RtPlan Load(string path)
         {
-            DicomFile file;
-            try { file = DicomFile.Open(path, FileReadOption.ReadAll); }
-            catch (Exception ex) { throw new InvalidDataException("Not a readable DICOM file: " + ex.Message, ex); }
-            return From(file.Dataset, path);
+            using (AppLog.Scope("Read an RT Plan", "Plan", path))
+            {
+                DicomFile file;
+                try { file = DicomFile.Open(path, FileReadOption.ReadAll); }
+                catch (Exception ex) { throw new InvalidDataException("Not a readable DICOM file: " + ex.Message, ex); }
+                RtPlan plan = From(file.Dataset, path);
+                if (AppLog.DebugEnabled)
+                    AppLog.Debug("RT Plan read: " + plan.Label + " (" + plan.Name + "), SOP class " + file.Dataset.GetSingleValueOrDefault(DicomTag.SOPClassUID, "") +
+                                 ", " + plan.Beams.Count + " beam(s)",
+                                 plan.Beams.Select(b => "  " + b.Number + " " + b.Label + ": " + b.Type + ", " + b.DeliveryType + ", machine " + b.MachineName + ", " +
+                                                        b.ControlPoints.Count + " control points, " + b.Mu.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " MU" +
+                                                        (b.IsTreatment ? "" : " (not a treatment beam)")));
+                return plan;
+            }
         }
 
         public static RtPlan From(DicomDataset ds, string path)

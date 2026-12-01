@@ -82,6 +82,8 @@ namespace TrajectoryLogTools.Core
             string dir = Path.GetDirectoryName(full);
             string step = "create the folder " + dir;
             bool created = false;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            AppLog.Debug("Writing " + data.Length.ToString("N0", CultureInfo.InvariantCulture) + " bytes to " + full + (overwrite ? " (replacing it if it is there)" : " (new file)"));
             try
             {
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
@@ -119,6 +121,7 @@ namespace TrajectoryLogTools.Core
                                       data.Length.ToString("N0", CultureInfo.InvariantCulture) + " written, first difference at byte " +
                                       at.ToString("N0", CultureInfo.InvariantCulture) + "." + Leftover(full));
             }
+            AppLog.Debug("Written and read back the same: " + full + " (" + clock.ElapsedMilliseconds + " ms)");
             return null;
         }
 

@@ -6,6 +6,10 @@
         Title="{Binding Title}" Width="1000" Height="860" MinWidth="760" MinHeight="620"
         Background="{DynamicResource ApplicationBackgroundBrush}" ResizeMode="CanResizeWithGrip"
         AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop">
+    <!-- the taskbar button fills as it goes, and is red at the end if anything failed -->
+    <Window.TaskbarItemInfo>
+        <TaskbarItemInfo ProgressState="{Binding TaskbarState}" ProgressValue="{Binding TaskbarValue}" />
+    </Window.TaskbarItemInfo>
     <Window.InputBindings>
         <KeyBinding Key="Escape" Command="{Binding CollapseListCommand}" />
     </Window.InputBindings>
@@ -18,6 +22,7 @@
         <!-- ======== Title ======== -->
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
             <Button DockPanel.Dock="Right" Command="{Binding ShowSettingsCommand}" ToolTip="Settings: the default folders" AutomationProperties.Name="Settings"
+                    IsEnabled="{Binding IsBusy, Converter={StaticResource Not}}"
                     Padding="10,6" VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal">
                     <TextBlock Style="{StaticResource Icon}" Text="&#xE713;" Margin="0,0,6,0" />
@@ -45,8 +50,34 @@
         <TextBlock DockPanel.Dock="Bottom" Text="{Binding EnvironmentText}" Style="{StaticResource Secondary}" FontSize="11" Margin="0,6,0,0" Opacity="0.8" />
 
         <!-- ======== From / To ======== -->
+        <!-- folded while converting and after: one line, so the list has the room; Edit opens From / To again -->
+        <Border DockPanel.Dock="Top" Style="{StaticResource Box}" Padding="12,7"
+                Visibility="{Binding ShowFolded, Converter={StaticResource BoolToVisibility}}">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Command="{Binding DismissResultCommand}" Padding="10,4" Margin="12,0,0,0"
+                        IsEnabled="{Binding IsBusy, Converter={StaticResource Not}}" ToolTip="Show From and To again (closes the result)">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource Icon}" Text="&#xE70F;" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" />
+                        <TextBlock Text="Edit" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Grid VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="3*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="2*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="From" FontWeight="SemiBold" Margin="0,0,8,0" />
+                    <TextBlock Grid.Column="1" Text="{Binding FromSummary}" TextTrimming="CharacterEllipsis" ToolTip="{Binding FromSummary}" />
+                    <TextBlock Grid.Column="2" Text="To" FontWeight="SemiBold" Margin="16,0,8,0" />
+                    <TextBlock Grid.Column="3" Text="{Binding ToSummary}" TextTrimming="CharacterEllipsis" ToolTip="{Binding ToSummary}" />
+                </Grid>
+            </DockPanel>
+        </Border>
+
         <Grid DockPanel.Dock="Top" IsEnabled="{Binding IsBusy, Converter={StaticResource Not}}"
-              Visibility="{Binding ListExpanded, Converter={StaticResource InverseBoolToVisibility}}">
+              Visibility="{Binding ShowFromTo, Converter={StaticResource BoolToVisibility}}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="3*" />
                 <ColumnDefinition Width="16" />
@@ -116,16 +147,99 @@
             </Border>
         </Grid>
 
-        <!-- ======== Convert ======== -->
-        <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
-            <Button DockPanel.Dock="Right" Content="{Binding ConvertText}" Command="{Binding ConvertCommand}" Style="{DynamicResource AccentButtonStyle}" Padding="20,7" />
-            <Button DockPanel.Dock="Right" Content="Open output folder" Command="{Binding OpenOutputCommand}" Padding="12,7" Margin="0,0,8,0" />
-            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                <ProgressBar Value="{Binding Progress}" Maximum="100" Height="4" Margin="0,0,0,4"
-                             Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}" />
-                <TextBlock Text="{Binding Result}" FontWeight="SemiBold" />
-            </StackPanel>
-        </DockPanel>
+        <!-- ======== Convert, with the status: progress while converting, then the result ======== -->
+        <Border DockPanel.Dock="Bottom" Margin="0,6,0,0" CornerRadius="6">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Background" Value="Transparent" />
+                    <Setter Property="Padding" Value="0" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding PanelKind}" Value="ok">
+                            <Setter Property="Background" Value="{DynamicResource SystemFillColorSuccessBackgroundBrush}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding PanelKind}" Value="failed">
+                            <Setter Property="Background" Value="{DynamicResource SystemFillColorCriticalBackgroundBrush}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding PanelKind}" Value="cancelled">
+                            <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                        </DataTrigger>
+                        <!-- coloured and padded only once finished -->
+                        <DataTrigger Binding="{Binding IsDone}" Value="True">
+                            <Setter Property="Padding" Value="10,6" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsDone}" Value="False">
+                            <Setter Property="Background" Value="Transparent" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="{Binding ConvertText}" Command="{Binding ConvertCommand}" Style="{DynamicResource AccentButtonStyle}" Padding="20,7" />
+                <Button DockPanel.Dock="Right" Content="Open output folder" Command="{Binding OpenOutputCommand}" Padding="12,7" Margin="0,0,8,0" />
+                <!-- finished: close the result (From / To open again) -->
+                <Button DockPanel.Dock="Right" Command="{Binding DismissResultCommand}" ToolTip="Close the result (From and To open again)" AutomationProperties.Name="Close the result"
+                        Padding="8,7" Margin="0,0,8,0" Visibility="{Binding IsDone, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE711;" FontSize="10" />
+                </Button>
+                <Button DockPanel.Dock="Right" Content="{Binding ShowFailedText}" Command="{Binding ToggleFailedOnlyCommand}" Padding="12,7" Margin="0,0,8,0"
+                        Visibility="{Binding HasFailed, Converter={StaticResource BoolToVisibility}}"
+                        ToolTip="Show only the logs that failed in the list, with the reason" />
+                <!-- converting: stop after the log being converted -->
+                <Button DockPanel.Dock="Right" Content="Cancel" Command="{Binding CancelCommand}" Padding="14,7" Margin="0,0,8,0"
+                        IsEnabled="{Binding IsCancelling, Converter={StaticResource Not}}"
+                        Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibility}}"
+                        ToolTip="Stop after the log being converted (it is finished first, so no file is left half-written)" />
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0" ToolTip="{Binding PanelTooltip}"
+                            Visibility="{Binding ShowPanel, Converter={StaticResource BoolToVisibility}}">
+                    <Border Width="20" Height="20" CornerRadius="10" Margin="0,0,8,0" VerticalAlignment="Center"
+                            Visibility="{Binding IsDone, Converter={StaticResource BoolToVisibility}}">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding PanelKind}" Value="ok">
+                                        <Setter Property="Background" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding PanelKind}" Value="failed">
+                                        <Setter Property="Background" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Style="{StaticResource Icon}" Text="{Binding PanelIcon}" FontSize="11" Foreground="White"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="{Binding PanelTitle}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding PanelDetail}" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- the bar: converted (blue while converting, green when finished), failed (red), still to do -->
+        <Border DockPanel.Dock="Bottom" Height="5" CornerRadius="2.5" Margin="0,8,0,0" Background="{DynamicResource DividerStrokeColorDefaultBrush}" ClipToBounds="True"
+                Visibility="{Binding ShowPanel, Converter={StaticResource BoolToVisibility}}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="{Binding BarDone}" />
+                    <ColumnDefinition Width="{Binding BarFailed}" />
+                    <ColumnDefinition Width="{Binding BarLeft}" />
+                </Grid.ColumnDefinitions>
+                <Border>
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsDone}" Value="True">
+                                    <Setter Property="Background" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                </Border>
+                <Border Grid.Column="1" Background="{DynamicResource SystemFillColorCriticalBrush}" />
+            </Grid>
+        </Border>
 
         <!-- ======== The list ======== -->
         <DockPanel Margin="0,14,0,0">
@@ -149,18 +263,30 @@
                              Visibility="{Binding IsSearching, Converter={StaticResource BoolToVisibility}}" />
                 <TextBlock Text="{Binding ListSummary}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding ListSummary}" />
             </DockPanel>
-            <CheckBox DockPanel.Dock="Bottom" Content="{Binding ShowSkippedText}" IsChecked="{Binding ShowSkipped}" Margin="0,6,0,0" />
+            <CheckBox DockPanel.Dock="Bottom" Content="{Binding ShowSkippedText}" IsChecked="{Binding ShowSkipped}" Margin="0,6,0,0"
+                      IsEnabled="{Binding IsBusy, Converter={StaticResource Not}}" />
 
-            <DataGrid ItemsSource="{Binding Rows}" AutoGenerateColumns="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+            <!-- stays enabled while converting (so it scrolls and the current log shows); only the ticks are locked -->
+            <DataGrid x:Name="List" ItemsSource="{Binding Rows}" AutoGenerateColumns="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
                       CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Extended" RowHeight="30"
-                      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Logs to convert"
-                      IsEnabled="{Binding IsBusy, Converter={StaticResource Not}}">
+                      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Logs to convert">
+                <DataGrid.RowStyle>
+                    <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource SystemFillColorAttentionBackgroundBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </DataGrid.RowStyle>
                 <DataGrid.Columns>
                     <DataGridTemplateColumn Header="" Width="38">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate DataType="{x:Type local:LogRow}">
-                                <CheckBox IsChecked="{Binding Include, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanConvert}" MinWidth="0" Margin="6,0,0,0"
-                                          HorizontalAlignment="Left" VerticalAlignment="Center" AutomationProperties.Name="{Binding File, StringFormat='Convert {0}'}" />
+                                <Grid IsEnabled="{Binding DataContext.IsBusy, RelativeSource={RelativeSource AncestorType=DataGrid}, Converter={StaticResource Not}}">
+                                    <CheckBox IsChecked="{Binding Include, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanConvert}" MinWidth="0" Margin="6,0,0,0"
+                                              HorizontalAlignment="Left" VerticalAlignment="Center" AutomationProperties.Name="{Binding File, StringFormat='Convert {0}'}" />
+                                </Grid>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
@@ -176,6 +302,10 @@
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
                                             <Style.Triggers>
+                                                <DataTrigger Binding="{Binding StatusKind}" Value="running">
+                                                    <Setter Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                </DataTrigger>
                                                 <DataTrigger Binding="{Binding StatusKind}" Value="ok">
                                                     <Setter Property="Foreground" Value="{DynamicResource SystemFillColorSuccessBrush}" />
                                                     <Setter Property="FontWeight" Value="SemiBold" />

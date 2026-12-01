@@ -46,6 +46,103 @@ namespace TrajectoryLogTools.Tests
         }
 
         [Fact]
+        public void Debug_Off_WritesNothing_On_WritesDetailScopesAndCaughtExceptions()
+        {
+            using (var dir = new TempDir())
+            {
+                string settings = dir.Write("Test.settings.json", System.Text.Encoding.UTF8.GetBytes("{\n  \"LogRetentionDays\": 30\n}"));
+                AppLog.Start("TestApp", "1", dir.Sub("Logs"), 30);
+                try
+                {
+                    AppLog.ConfigureDebug(null, false);
+                    Assert.False(AppLog.DebugEnabled);
+                    AppLog.Debug("hidden detail", "Key", "value");
+                    using (AppLog.Scope("Quiet operation")) { }
+                    string text = File.ReadAllText(AppLog.FilePath);
+                    Assert.DoesNotContain("hidden detail", text);
+                    Assert.DoesNotContain("DEBUG", text);
+
+                    AppLog.ConfigureDebug(null, true, settings);   // --debug
+                    Assert.True(AppLog.DebugEnabled);
+                    using (AppLog.Scope("Convert to v4.0", "Log", "a.bin"))
+                    {
+                        AppLog.Debug("A detail", "Step", 3);
+                        try { throw new InvalidOperationException("handled quietly"); }
+                        catch (InvalidOperationException) { }
+                    }
+                    text = File.ReadAllText(AppLog.FilePath);
+                    Assert.Contains("Debug logging on (for this run", text);
+                    Assert.Matches(@"DEBUG \[T\d+ *\]  Environment", text);
+                    Assert.Contains("\"LogRetentionDays\": 30", text);                     // the settings file as it is
+                    Assert.Contains("Begin: Convert to v4.0", text);
+                    Assert.Contains("Log: a.bin", text);
+                    Assert.Matches(@"DEBUG \[T\d+ *\]  A detail", text);
+                    Assert.Contains("While: Convert to v4.0", text);
+                    Assert.Contains("Step: 3", text);
+                    Assert.Contains("Exception thrown (it may be caught and dealt with): System.InvalidOperationException: handled quietly", text);
+                    Assert.Matches(@"End: Convert to v4.0 \(\d+ ms\)", text);
+                    Assert.Matches(@"INFO  \[T\d+ *\]  Debug logging on", text);       // the thread on every entry
+
+                    AppLog.ConfigureDebug(null, false);
+                    Assert.False(AppLog.DebugEnabled);
+                    Assert.Contains("INFO   Debug logging off", File.ReadAllText(AppLog.FilePath));
+                }
+                finally { AppLog.Stop(); }
+            }
+        }
+
+        [Fact]
+        public void Debug_FromTheSetting_EndsWhenItsTimeIsUp()
+        {
+            using (var dir = new TempDir())
+            {
+                AppLog.Start("TestApp", "1", dir.Sub("Logs"), 30);
+                try
+                {
+                    AppLog.ConfigureDebug(DateTime.Now.AddMinutes(-1), false);   // ended a minute ago
+                    Assert.False(AppLog.DebugEnabled);
+                    AppLog.ConfigureDebug(DateTime.Now.AddDays(1), false);
+                    Assert.True(AppLog.DebugEnabled);
+                    Assert.Contains("Debug logging on (until ", File.ReadAllText(AppLog.FilePath));
+                    AppLog.ConfigureDebug(DateTime.MaxValue, false);
+                    Assert.True(AppLog.DebugEnabled);
+                }
+                finally { AppLog.Stop(); }
+                Assert.False(AppLog.DebugEnabled);
+            }
+        }
+
+        [Fact]
+        public void Debug_Choices_Setting_AndCommandLine()
+        {
+            var now = new DateTime(2026, 12, 1, 14, 5, 0);
+            Assert.Null(AppLog.DebugUntilFor(0, now));
+            Assert.Equal(now.AddDays(1), AppLog.DebugUntilFor(1, now));
+            Assert.Equal(now.AddDays(7), AppLog.DebugUntilFor(7, now));
+            Assert.Equal(DateTime.MaxValue, AppLog.DebugUntilFor(-1, now));
+            DateTime current = now.AddHours(5);
+            Assert.Equal(current, AppLog.DebugUntilFor(AppLog.DebugKeep, now, current));
+
+            int selected;
+            Assert.Equal(4, AppLog.DebugChoicesFor(null, now, out selected).Count);
+            Assert.Equal(0, selected);
+            AppLog.DebugChoicesFor(now.AddHours(-1), now, out selected);   // ended: off
+            Assert.Equal(0, selected);
+            AppLog.DebugChoicesFor(DateTime.MaxValue, now, out selected);
+            Assert.Equal(-1, selected);
+            var withKeep = AppLog.DebugChoicesFor(current, now, out selected);
+            Assert.Equal(AppLog.DebugKeep, selected);
+            Assert.Equal("On until 01/12/2026 19:05 (as now)", withKeep.Single(c => c.Key == AppLog.DebugKeep).Value);
+
+            Assert.Equal("Off", AppLog.DebugUntilText(null, now));
+            Assert.Equal("On until turned off", AppLog.DebugUntilText(DateTime.MaxValue, now));
+            Assert.StartsWith("Off (it ended ", AppLog.DebugUntilText(now.AddDays(-1), now));
+
+            Assert.True(AppLog.DebugRequested(new[] { "a.bin", "--DEBUG" }));
+            Assert.False(AppLog.DebugRequested(new[] { "a.bin" }) && Environment.GetEnvironmentVariable("TRAJECTORYLOGTOOLS_DEBUG") == null);
+        }
+
+        [Fact]
         public void Start_WritesToTheChosenFolder_InfoAndErrorsAppend()
         {
             using (var dir = new TempDir())

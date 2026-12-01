@@ -133,11 +133,12 @@ namespace TrajectoryLogTools.Tests
             using (var dir = new TempDir())
             {
                 string outDir = dir.Sub("out");
-                string b = dir.Write("ward/day2/B_20261021091500.bin", LogBuilder.V51().Build());
-                string a = dir.Write("ward/day1/A_20261020081500.bin", LogBuilder.V51().Build());
-                string same = dir.Write("ward/day2/A_20261020081500.bin", LogBuilder.V51().Build());   // same name as a
-                string cbct = dir.Write("ward/day1/CBCT_20261020081000.bin", Cbct().Build());
-                string v4 = dir.Write("ward/day1/C_20261020101500.bin", LogBuilder.V40().Build());
+                // full paths, as PlanFiles gives them ("ward/day2" would keep its "/" on Windows and not compare equal)
+                string b = Path.GetFullPath(dir.Write("ward/day2/B_20261021091500.bin", LogBuilder.V51().Build()));
+                string a = Path.GetFullPath(dir.Write("ward/day1/A_20261020081500.bin", LogBuilder.V51().Build()));
+                string same = Path.GetFullPath(dir.Write("ward/day2/A_20261020081500.bin", LogBuilder.V51().Build()));   // same name as a
+                string cbct = Path.GetFullPath(dir.Write("ward/day1/CBCT_20261020081000.bin", Cbct().Build()));
+                string v4 = Path.GetFullPath(dir.Write("ward/day1/C_20261020101500.bin", LogBuilder.V40().Build()));
 
                 var plan = V4Batch.PlanFiles(new[] { b, a, same, cbct, v4, b }, outDir, overwrite: false);
 

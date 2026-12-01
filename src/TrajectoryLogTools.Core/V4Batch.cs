@@ -90,6 +90,10 @@ namespace TrajectoryLogTools.Core
                 }
                 result.Add(item);
             }
+            if (AppLog.DebugEnabled)
+                AppLog.Debug("Plan for " + result.Count + " log(s) to " + (string.IsNullOrEmpty(outputFolder) ? "(no output folder)" : outputFolder) +
+                             (overwrite ? ", replacing" : "") + (includeImaging ? ", kV imaging logs included" : ""),
+                             result.Select(i => "  " + i.State + (i.Reason.Length > 0 ? " (" + i.Reason + ")" : "") + ", v" + i.Version + (i.IsKvImaging ? ", kV imaging" : "") + ": " + i.Path));
             return result;
         }
 

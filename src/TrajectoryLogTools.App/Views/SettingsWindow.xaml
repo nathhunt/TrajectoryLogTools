@@ -53,8 +53,17 @@
                 <ComboBox ItemsSource="{Binding RetentionChoices}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding LogRetentionDays}"
                           MinWidth="140" AutomationProperties.Name="Keep logs for" />
             </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <TextBlock Text="Debug logging" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <ComboBox ItemsSource="{Binding DebugChoices}" SelectedValuePath="Key" DisplayMemberPath="Value" SelectedValue="{Binding DebugChoice}"
+                          MinWidth="200" AutomationProperties.Name="Debug logging"
+                          ToolTip="Much more detail in the log, for finding a problem: every step with its timing, and every exception, also those dealt with. It turns itself off when the time is up." />
+                <TextBlock Text="{Binding DebugNow, Mode=OneWay}" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="10,0,0,0" />
+            </StackPanel>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,0" TextWrapping="Wrap"
+                       Text="For finding a problem: much more detail for everyone (every step and its timing, every exception), so the logs grow quickly. For one user's run only, start the app with --debug." />
             <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" TextWrapping="Wrap">
-                <Run Text="{Binding LogWhere, Mode=OneWay}" /><Run Text=" These two settings are saved beside the app, in " /><Run Text="{Binding SharedFilePath, Mode=OneWay}" /><Run Text="." />
+                <Run Text="{Binding LogWhere, Mode=OneWay}" /><Run Text=" These settings are saved beside the app, in " /><Run Text="{Binding SharedFilePath, Mode=OneWay}" /><Run Text="." />
             </TextBlock>
         </StackPanel>
 
