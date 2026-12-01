@@ -287,6 +287,10 @@ namespace TrajectoryLogTools.Converter
                 problem = (missing.Count == 1 ? "A chosen file was not found: " + missing[0]
                                               : missing.Count + " chosen files were not found, e.g. " + missing[0]) + " (choose the files again)";
             }
+            AppLog.Debug("Listing the logs to convert", "Mode", folderMode ? "folder" : "chosen files", "Input", folderMode ? input : string.Join("; ", chosen),
+                         "Include subfolders", subfolders, "Filter", folderMode && Filter.IsActive ? Filter.Describe() : "(none)", "Output folder", output,
+                         "Replace", overwrite, "Leave out kV imaging", !includeImaging, "Problem", problem ?? "(none)");
+            var listClock = System.Diagnostics.Stopwatch.StartNew();
             if (problem == null)
             {
                 IsSearching = true;
@@ -309,7 +313,8 @@ namespace TrajectoryLogTools.Converter
                 }
                 finally { if (version == _searchVersion) IsSearching = false; }
             }
-            if (version != _searchVersion) return;   // a newer search has started
+            if (version != _searchVersion) { AppLog.Debug("(that list was replaced by a newer one)"); return; }   // a newer search has started
+            AppLog.Debug("Listed " + (plan?.Count ?? 0) + " log(s) in " + listClock.ElapsedMilliseconds + " ms");
 
             _all = (plan ?? new List<V4BatchItem>()).OrderBy(i => i.Date).Select(i => new LogRow(i)).ToList();
             foreach (LogRow r in _all) r.PropertyChanged += (s, e) => { if (e.PropertyName == nameof(LogRow.Include)) { Counts(); if (!IsBusy) ClearResult(); } };

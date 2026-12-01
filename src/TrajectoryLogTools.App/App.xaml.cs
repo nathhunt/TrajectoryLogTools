@@ -15,10 +15,15 @@ namespace TrajectoryLogTools.App
     {
         bool _showingError;
 
+        /// <summary>Debug logging for this run (--debug, or TRAJECTORYLOGTOOLS_DEBUG=1), whatever the setting.</summary>
+        public static bool DebugForRun { get; private set; }
+
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
             AppLog.Start("TrajectoryLogTools", AppVersion.Full, SharedSettings.Current.LogFolder, SharedSettings.Current.LogRetentionDays);
+            DebugForRun = AppLog.DebugRequested(e.Args);
+            AppLog.ConfigureDebug(SharedSettings.Current.DebugLoggingUntil, DebugForRun, SharedSettings.FilePath, AppSettings.FilePath);
             NzCulture.Apply();
             Dialogs.Title = "Trajectory Log Tools";
             DispatcherUnhandledException += OnUnhandledException;

@@ -212,7 +212,7 @@ app** (or the folder set in Settings), so all the logs of a deployed copy are in
   log and field by field, reports saved and settings changed; the converter logs each conversion
   (where from, the filter, where to, the options, what was left out and why) and every log's
   result, and settings changed.
-* **Entries** read `dd/MM/yyyy HH:mm:ss.fff  LEVEL  message` (INFO, WARN, ERROR). Every error that
+* **Entries** read `dd/MM/yyyy HH:mm:ss.fff  LEVEL  message` (DEBUG, INFO, WARN, ERROR). Every error that
   is caught anywhere in the apps is logged with:
   * what was being done (e.g. *While: Convert to v4.0 › Write the v4.0 log*) and its context
     (the log, the target file, the output folder, the options);
@@ -226,6 +226,28 @@ app** (or the folder set in Settings), so all the logs of a deployed copy are in
 
   File operations say which file and which step failed (e.g. *Could not write X (while trying to
   write 3,957,922 bytes to X)*), and the message on screen says the details are in the log.
+* **Debug logging**, for finding a problem, is off by default. In Settings › Logs (behind the
+  lock, for everyone) it can be turned on **for 1 day, for 7 days or until turned off**; it turns
+  itself off when the time is up, so it can't be left on by accident. For one user's run only,
+  start the app with `--debug` (or set `TRAJECTORYLOGTOOLS_DEBUG=1`). While it is on, the log
+  also has DEBUG entries:
+  * at start: the environment (Windows, .NET, 64-bit or not, culture, time zone, memory, the
+    command line, the app, current and log folders with their permissions) and the settings
+    files as they are;
+  * every operation as it begins and ends, with its context and how long it took (*Begin: Read a
+    log* … *End: Read a log (84 ms)*);
+  * the detail at the main steps: the converter's list (inputs, filter, how long it took) and
+    each log's decision (to convert, already converted, damaged, …); each `.bin` file seen while
+    searching a folder and whether it was kept or left out (outside the period or times of day,
+    in the output folder), with the date used; each log read (version, size, snapshots, axes,
+    fields, machine, MLC model and leaves); each RT Plan read (beams, control points, MU); each
+    file written and read back, with the time; in a plan comparison, which plan beam each field
+    was matched to and how, the control points covered and the differences;
+  * **every exception as it is thrown**, also those caught and dealt with without a message (the
+    first 500 of a run), which shows problems that are otherwise handled quietly;
+  * the thread (`[T12]`) after the level on every entry, to follow work done in the background.
+
+  The logs grow much faster while it is on.
 * **One file per user, computer and day:** `<app>_<yyyy-MM-dd>_<user>_<computer>.log`, e.g.
   `TrajectoryLogConverter_2026-11-14_huntelersn_WS042.log`. Users never write to the same file;
   the same user with the app open twice waits up to a second for the file.
@@ -242,7 +264,7 @@ app** (or the folder set in Settings), so all the logs of a deployed copy are in
   edit** is pressed, so they aren't changed by accident. Unlocking is logged, and says at once if
   this user can't save them (the app's folder isn't writable for them). The converter's Save works
   only while unlocked; the main app's personal settings (theme, angles, tolerances) are never locked.
-* **Settings:** the converter keeps the log folder and retention in its settings file; the main
+* **Settings:** the converter keeps the log folder, retention and debug logging in its settings file; the main
   app in `TrajectoryLogTools.settings.json` beside it (for everyone; the rest of its settings are
   per user). *Open* in Settings opens the folder.
 
@@ -323,7 +345,8 @@ Publishing doesn't overwrite the settings file. Example:
   "UsePeriod": true, "PeriodDays": 1, "PeriodFrom": "00:00", "PeriodTo": "23:59",
   "UseTimeOfDay": false, "DayFrom": "08:00", "DayTo": "17:00",
   "Overwrite": false, "ShowSkipped": false,
-  "LogFolder": "", "LogRetentionDays": 30
+  "LogFolder": "", "LogRetentionDays": 30,
+  "DebugLoggingUntil": null
 }
 ```
 

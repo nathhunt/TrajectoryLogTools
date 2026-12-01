@@ -14,12 +14,17 @@ namespace TrajectoryLogTools.Converter
     {
         bool _showingError;
 
+        /// <summary>Debug logging for this run (--debug, or TRAJECTORYLOGTOOLS_DEBUG=1), whatever the setting.</summary>
+        public static bool DebugForRun { get; private set; }
+
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
             string settingsError;
             ConverterSettings settings = ConverterSettings.Load(out settingsError);
             AppLog.Start("TrajectoryLogConverter", AppVersion.Full, settings.LogFolder, settings.LogRetentionDays);
+            DebugForRun = AppLog.DebugRequested(e.Args);
+            AppLog.ConfigureDebug(settings.DebugLoggingUntil, DebugForRun, ConverterSettings.FilePath);
             NzCulture.Apply();
             Dialogs.Title = "Trajectory Log Converter";
             DispatcherUnhandledException += OnUnhandledException;

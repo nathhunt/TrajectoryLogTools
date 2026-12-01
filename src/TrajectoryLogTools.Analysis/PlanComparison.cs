@@ -324,8 +324,23 @@ namespace TrajectoryLogTools.Analysis
             {
                 PlanFieldComparison f = t.Item1;
                 if (f.Error != null) continue;
-                if (f.Beam == null) { f.Error = "No treatment beam of the plan fits this field (by name, or by number of control points)."; continue; }
-                try { CompareField(f, t.Item2, f.Beam, geom); }
+                if (f.Beam == null)
+                {
+                    f.Error = "No treatment beam of the plan fits this field (by name, or by number of control points).";
+                    AppLog.Debug("Field " + f.Label + ": no plan beam fits", "Plan beams", string.Join(", ", beams.Select(b => b.Label + " (" + b.ControlPoints.Count + " control points)")));
+                    continue;
+                }
+                try
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    CompareField(f, t.Item2, f.Beam, geom);
+                    if (AppLog.DebugEnabled)
+                        AppLog.Debug("Field " + f.Label + " <-> plan beam " + f.Beam.Label + " (matched by " + f.MatchedBy + "): plan control points " + f.FirstPlanCp +
+                                     " to " + (f.FirstPlanCp + f.ControlPoints - 1) + " of " + f.PlanControlPoints + (f.Partial ? " (partial)" : "") +
+                                     ", MLC " + geom + ", leaves at control points RMS " + f.CpLeaves.Rms.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) +
+                                     " mm, max " + f.CpLeaves.Max.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + " mm, transfer max " +
+                                     f.TransferLeafMaxMm.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + " mm (" + clock.ElapsedMilliseconds + " ms)");
+                }
                 catch (Exception ex)
                 {
                     f.Error = ex.Message;

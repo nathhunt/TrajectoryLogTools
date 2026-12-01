@@ -110,14 +110,27 @@ namespace TrajectoryLogTools.Core
 
             string root = Path.GetFullPath(s.Input);
             string outRoot = string.IsNullOrEmpty(s.Output) ? null : Path.GetFullPath(s.Output);
-            foreach (string path in BinFiles(root, s.IncludeSubfolders, skipped, Directory.GetFiles, Directory.GetFiles, Directory.GetDirectories))
+            using (AppLog.Scope("Find logs", "Folder", root, "Include subfolders", s.IncludeSubfolders))
             {
-                // Don't pick up our own earlier output when it sits inside the input folder.
-                if (outRoot != null && !PathEquals(outRoot, root) && IsUnder(path, outRoot)) continue;
-                LogFile f = Describe(path, root);
-                if (s.UseDateRange && (f.Date < s.From || f.Date > s.To)) continue;
-                if (s.UseTimeOfDay && !InTimeWindow(f.Date.TimeOfDay, s.TimeFrom, s.TimeTo)) continue;
-                result.Add(f);
+                AppLog.Debug("Filter: " + (s.UseDateRange ? "treated " + Fmt.DateTimeMinutes(s.From) + " to " + Fmt.DateTimeMinutes(s.To) : "any date") +
+                             (s.UseTimeOfDay ? ", times of day " + s.TimeFrom.ToString(@"hh\:mm") + " to " + s.TimeTo.ToString(@"hh\:mm") : "") +
+                             (outRoot != null ? "; output folder " + outRoot + " is not searched" : ""));
+                bool debug = AppLog.DebugEnabled;
+                var notes = debug ? new List<string>() : null;
+                int seen = 0;
+                foreach (string path in BinFiles(root, s.IncludeSubfolders, skipped, Directory.GetFiles, Directory.GetFiles, Directory.GetDirectories))
+                {
+                    seen++;
+                    // Don't pick up our own earlier output when it sits inside the input folder.
+                    if (outRoot != null && !PathEquals(outRoot, root) && IsUnder(path, outRoot)) { notes?.Add("  left out (in the output folder): " + path); continue; }
+                    LogFile f = Describe(path, root);
+                    string when = debug ? Fmt.DateTimeSeconds(f.Date) + (f.DateFromName ? " (from the name)" : " (file time)") : null;
+                    if (s.UseDateRange && (f.Date < s.From || f.Date > s.To)) { notes?.Add("  left out (outside the period), " + when + ": " + path); continue; }
+                    if (s.UseTimeOfDay && !InTimeWindow(f.Date.TimeOfDay, s.TimeFrom, s.TimeTo)) { notes?.Add("  left out (outside the times of day), " + when + ": " + path); continue; }
+                    notes?.Add("  kept, " + when + ": " + path);
+                    result.Add(f);
+                }
+                if (debug) AppLog.Debug(seen + " .bin file(s) seen, " + result.Count + " kept" + (skipped != null && skipped.Count > 0 ? ", " + skipped.Count + " subfolder(s) couldn't be searched" : ""), notes);
             }
             return result.OrderBy(f => f.RelativeDir, StringComparer.OrdinalIgnoreCase)
                          .ThenBy(f => f.Date)

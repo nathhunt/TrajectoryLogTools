@@ -99,6 +99,10 @@ namespace TrajectoryLogTools.App.ViewModels
         [ObservableProperty] private string _logFolder;
         [ObservableProperty] private int _logRetentionDays;
         public IReadOnlyList<KeyValuePair<int, string>> RetentionChoices { get { return Core.AppLog.RetentionChoices; } }
+        /// <summary>Debug logging: off, for 1 or 7 days, until turned off (or as it is now).</summary>
+        [ObservableProperty] private int _debugChoice;
+        public IReadOnlyList<KeyValuePair<int, string>> DebugChoices { get; }
+        public string DebugNow { get { return Core.AppLog.DebugEnabled ? "Debug logging is on now." : ""; } }
         public string LogWhere { get { return Core.AppLog.WhereText; } }
         public string DefaultLogFolder { get { return Core.AppLog.DefaultFolder; } }
         public string SharedFilePath { get { return SharedSettings.FilePath; } }
@@ -117,6 +121,9 @@ namespace TrajectoryLogTools.App.ViewModels
             var shared = SharedSettings.Current;
             _logFolder = shared.LogFolder ?? "";
             _logRetentionDays = Core.AppLog.RetentionChoices.Any(c => c.Key == shared.LogRetentionDays) ? shared.LogRetentionDays : Core.AppLog.DefaultRetentionDays;
+            int selected;
+            DebugChoices = Core.AppLog.DebugChoicesFor(shared.DebugLoggingUntil, DateTime.Now, out selected);
+            _debugChoice = selected;
         }
 
         [RelayCommand]
@@ -157,23 +164,29 @@ namespace TrajectoryLogTools.App.ViewModels
             // the log settings are for everyone: saved only when changed (it needs write access to the app's folder)
             var shared = SharedSettings.Current;
             string folder = (LogFolder ?? "").Trim().Trim('"');
-            if (Lock.Unlocked && (!string.Equals(folder, (shared.LogFolder ?? "").Trim(), StringComparison.OrdinalIgnoreCase) || shared.LogRetentionDays != LogRetentionDays))
+            DateTime? debugUntil = Core.AppLog.DebugUntilFor(DebugChoice, DateTime.Now, shared.DebugLoggingUntil);
+            if (Lock.Unlocked && (!string.Equals(folder, (shared.LogFolder ?? "").Trim(), StringComparison.OrdinalIgnoreCase) || shared.LogRetentionDays != LogRetentionDays
+                                  || debugUntil != shared.DebugLoggingUntil))
             {
                 string oldFolder = shared.LogFolder;
                 int oldDays = shared.LogRetentionDays;
+                DateTime? oldDebug = shared.DebugLoggingUntil;
                 shared.LogFolder = folder;
                 shared.LogRetentionDays = LogRetentionDays;
+                shared.DebugLoggingUntil = debugUntil;
                 string error = shared.Save();
                 if (error != null)
                 {
                     shared.LogFolder = oldFolder;
                     shared.LogRetentionDays = oldDays;
+                    shared.DebugLoggingUntil = oldDebug;
                     Dialogs.Warn(error + "\n\nYour own settings were saved.");
                     return true;
                 }
                 Core.AppLog.Reconfigure(shared.LogFolder, shared.LogRetentionDays);
+                if (shared.DebugLoggingUntil != oldDebug) Core.AppLog.ConfigureDebug(shared.DebugLoggingUntil, TrajectoryLogTools.App.App.DebugForRun, SharedSettings.FilePath, AppSettings.FilePath);
                 Core.AppLog.Info("Settings saved (everyone, " + SharedSettings.FilePath + "): log folder " + Core.AppLog.Resolve(shared.LogFolder) +
-                                 ", logs kept " + shared.LogRetentionDays + " days");
+                                 ", logs kept " + shared.LogRetentionDays + " days, debug logging " + Core.AppLog.DebugUntilText(shared.DebugLoggingUntil, DateTime.Now));
             }
             return true;
         }

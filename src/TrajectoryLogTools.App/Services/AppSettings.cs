@@ -36,7 +36,7 @@ namespace TrajectoryLogTools.App.Services
 
         public List<string> RecentFiles { get; set; } = new List<string>();
 
-        static string FilePath
+        public static string FilePath
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TrajectoryLogTools", "settings.json"); }
         }

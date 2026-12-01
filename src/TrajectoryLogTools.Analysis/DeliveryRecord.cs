@@ -86,13 +86,26 @@ namespace TrajectoryLogTools.Analysis
         /// <summary>A .bin trajectory log, or a data CSV exported from one.</summary>
         public static DeliveryRecord Load(string path, bool ignoreCrc = false)
         {
-            if (string.Equals(Path.GetExtension(path), ".bin", StringComparison.OrdinalIgnoreCase))
+            using (AppLog.Scope("Read a log", "Log", path))
             {
-                var r = FromLog(TrajectoryLog.Parse(FileUtil.ReadAll(path, "the log"), ignoreCrc));
-                r.SourcePath = path;
-                return r;
+                if (string.Equals(Path.GetExtension(path), ".bin", StringComparison.OrdinalIgnoreCase))
+                {
+                    byte[] bytes = FileUtil.ReadAll(path, "the log");
+                    TrajectoryLog log = TrajectoryLog.Parse(bytes, ignoreCrc);
+                    var r = FromLog(log);
+                    r.SourcePath = path;
+                    if (AppLog.DebugEnabled)
+                        AppLog.Debug("Log read: v" + log.Version + ", " + bytes.Length.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " bytes, " +
+                                     log.NumSnapshots + " snapshots every " + log.SamplingIntervalMs + " ms, " + log.NumAxes + " axes (" + string.Join(" ", log.AxisIds) + "), " +
+                                     log.Subbeams.Count + " field(s): " + string.Join(", ", log.Subbeams.Select(b => b.Name)) +
+                                     ", machine specifier " + log.MachineSpecifier + ", MLC model " + log.MlcModel + " (" + r.LeafCount + " leaves)" +
+                                     (ignoreCrc ? ", CRC not checked" : ""));
+                    return r;
+                }
+                var csv = FromCsv(path);
+                AppLog.Debug("CSV log read: " + csv.RowCount + " rows");
+                return csv;
             }
-            return FromCsv(path);
         }
 
         /// <summary>The same columns and values as the data CSV, at full float precision.</summary>
