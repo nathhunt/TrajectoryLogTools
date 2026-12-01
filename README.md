@@ -288,6 +288,18 @@ v5.1 logs to v4.0 and nothing else:
   incomplete file is removed if that is allowed; if not, the error says it is there and that it
   must be removed or converted again with *Replace* (and the list shows it as damaged). A file
   that can't be read back (no read permission) is reported as written but not checked.
+* **Converting:** a panel above the buttons shows "Converting 3 of 7…", the file being converted,
+  the percentage, a bar and the converted / failed counts; the list keeps the current log in view
+  and highlighted, and each row's status goes Waiting → Converting… → Converted (or Failed, with
+  the reason). From, To, the ticks and Settings are locked meanwhile. The window title
+  ("Converting 3/7 – …") and the taskbar button show the progress too. **Cancel** stops after the
+  log being converted (it is finished first, so no file is left half-written); the rest are marked
+  *Not converted (cancelled)*.
+* **Finished:** the panel turns green ("Finished: 7 logs converted", with the time taken and the
+  output folder), red when any failed ("Finished: 5 converted, 2 failed", with *Show failed*, which
+  lists only those, and the app log's path) or grey when cancelled. The taskbar button turns red if
+  any failed, and flashes once if the window isn't in front. The panel stays until something is
+  changed (folders, files, filter, ticks) or it is closed with ✕.
 * **What is written:** the v4.0 log only, always the same way: machine specifier TrueBeam (0),
   serial number removed, couch axes kept, everything else in the header (patient, plan, field
   names, metadata) as it is. No time-axis file, CSV or run log.
