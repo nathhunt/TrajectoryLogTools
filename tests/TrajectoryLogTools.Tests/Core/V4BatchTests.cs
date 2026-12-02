@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -202,6 +203,33 @@ namespace TrajectoryLogTools.Tests
                     Assert.Equal(ExportOutcome.Done, V4Batch.Convert(fresh, false, new List<string>()));
                 }
                 finally { FileUtil.ReadBackForTests = null; }
+            }
+        }
+
+        [Fact]
+        public void Plan_CorruptedInside_RightSizeAndHeader_FoundByTheChecksum()
+        {
+            using (var dir = new TempDir())
+            {
+                string log = dir.Write("in/A_20261020081500.bin", LogBuilder.V51().Build());
+                string outDir = dir.Sub("out");
+                V4BatchItem first = V4Batch.PlanOne(log, outDir, false);
+                Assert.Equal(ExportOutcome.Done, V4Batch.Convert(first, false, new List<string>()));
+                Assert.Equal(V4BatchState.AlreadyConverted, V4Batch.PlanOne(log, outDir, false).State);
+
+                // one byte changed in the data: same size, same header
+                byte[] b = File.ReadAllBytes(first.OutputPath);
+                b[b.Length - 10] ^= 0xFF;
+                File.WriteAllBytes(first.OutputPath, b);
+                File.SetLastWriteTimeUtc(first.OutputPath, DateTime.UtcNow.AddMinutes(1));   // a new time: checked again
+                Assert.True(LogHeader.Read(first.OutputPath).IsComplete);
+                V4BatchItem damaged = V4Batch.PlanOne(log, outDir, false);
+                Assert.Equal(V4BatchState.DamagedOutput, damaged.State);
+                Assert.Contains("checksum doesn't match", damaged.Reason);
+
+                // converted again: whole, and the checksum matches
+                Assert.Equal(ExportOutcome.Done, V4Batch.Convert(damaged, false, new List<string>()));
+                Assert.Equal(V4BatchState.AlreadyConverted, V4Batch.PlanOne(log, outDir, false).State);
             }
         }
 

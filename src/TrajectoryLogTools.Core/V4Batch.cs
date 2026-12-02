@@ -207,6 +207,13 @@ namespace TrajectoryLogTools.Core
         /// or it is shorter or longer than its header says (a write that failed part-way). The header and
         /// length are checked, not every byte, so a long list stays quick.
         /// </summary>
+        /// <summary>
+        /// Null when the v4.0 file already in the output folder is whole, otherwise what is wrong:
+        /// no "VOSTL" signature (not a log), a size other than its header says (cut short, or too
+        /// long), or a checksum (CRC) that doesn't match its contents (corrupted anywhere in it).
+        /// The checksum needs the whole file, so its result is kept per file for the session and
+        /// reused while the file's size and time are unchanged (a refresh doesn't read them all again).
+        /// </summary>
         static string Damage(string output)
         {
             try
@@ -214,10 +221,36 @@ namespace TrajectoryLogTools.Core
                 LogHeader h = LogHeader.Read(output);
                 if (!h.IsComplete)
                     return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:N0} of the {1:N0} bytes its header says", h.FileLength, h.ExpectedLength);
-                return null;
+                return ChecksumProblem(output);
             }
             catch (Exception ex) { return "can't be read: " + ex.Message; }
         }
+
+        sealed class Checked { public long Length; public DateTime Written; public string Problem; }
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Checked> CheckedFiles =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, Checked>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Null when the file's checksum (CRC, its last 2 bytes) matches its contents; otherwise what is wrong.</summary>
+        static string ChecksumProblem(string path)
+        {
+            var fi = new FileInfo(path);
+            Checked c;
+            if (CheckedFiles.TryGetValue(fi.FullName, out c) && c.Length == fi.Length && c.Written == fi.LastWriteTimeUtc) return c.Problem;
+            byte[] b = File.ReadAllBytes(fi.FullName);
+            string problem = null;
+            if (b.Length < TrajectoryLog.CrcBytes) problem = "too short for a checksum";
+            else
+            {
+                ushort stored = (ushort)(b[b.Length - 2] | (b[b.Length - 1] << 8));
+                if (Crc16.Detect(b, b.Length - TrajectoryLog.CrcBytes, stored) == null) problem = "its checksum doesn't match its contents";
+            }
+            AppLog.Debug("Checksum of " + fi.FullName + ": " + (problem ?? "OK"));
+            CheckedFiles[fi.FullName] = new Checked { Length = fi.Length, Written = fi.LastWriteTimeUtc, Problem = problem };
+            return problem;
+        }
+
+        /// <summary>Tests only: forget the checksums kept for this session.</summary>
+        internal static void ForgetChecksums() { CheckedFiles.Clear(); }
 
         /// <summary>The converter's fixed v4.0 options: TrueBeam, serial number removed, couch axes kept, nothing else.</summary>
         public static ExportOptions Options(bool overwrite)

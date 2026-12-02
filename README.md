@@ -292,9 +292,12 @@ v5.1 logs to v4.0 and nothing else:
   converted are hidden unless asked for, with the reason: already v4.0, already in the output
   folder, same file name as another log in the list, can't be read,
   the output folder is the log's own folder, or a kV imaging (CBCT) log. A log whose file in the
-  output folder is **damaged** (shorter than its header says, or unreadable) is listed and ticked
+  output folder is **damaged** (no "VOSTL" signature, a size other than its header says, or a
+  checksum (CRC) that doesn't match its contents, which catches corruption anywhere in the file) is
+  listed and ticked
   as *Damaged: will redo*: converting overwrites just that file, without *Replace* (which would
-  rewrite every log already converted).
+  rewrite every log already converted). The checksum needs the whole file, so each file is read once
+  per session and checked again only when its size or time changes.
 * **Leave out kV imaging (CBCT) logs** (on by default; the default is in Settings): a log with no
   planned MU (every field's MU and the metadata's Original MU are 0) whose energy is kV (Halcyon
   writes `Energy: 0k`) or whose plan, beam or field name contains "CBCT". A treatment log always
