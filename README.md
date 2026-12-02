@@ -400,6 +400,17 @@ The first build downloads packages from nuget.org. `global.json` asks for a .NET
 | Tests with coverage | | **Run Task** > *test with coverage* | `dotnet test tests/TrajectoryLogTools.Tests --collect:"XPlat Code Coverage" --settings tests/coverage.runsettings` |
 | Publish (deploy folder) | Right-click **TrajectoryLogTools.App > Publish** > *Deploy* > **Publish** | **Run Task** > *publish* | `dotnet publish src/TrajectoryLogTools.App -p:PublishProfile=Deploy` or `scripts\publish.ps1` |
 
+**Before deploying a new version, run the tests.** One of them is a safety check on the
+converter's output: `V4OutputGoldenTests` converts a set of v5.1 logs (simulated VMAT and IMRT
+deliveries, and a whole machine-style log) the way the converter app does, and checks that each
+v4.0 file written is **byte for byte** what the released version 1.1.3 wrote (SHA-256 in
+`tests/TrajectoryLogTools.Tests/Golden/v4_sha256.txt`). It also checks that a write retried as a new
+file (`…_2.bin`) and a damaged file redone hold exactly the same bytes. If it fails, the
+converter's output has changed: don't deploy until the change is understood. Only update the
+hashes for an intended change that has been checked, e.g. by having the receiving software
+analyse the new output, and say why in the commit. (To make them again: set
+`TLT_WRITE_V4_GOLDEN` to a file and run that test; it writes the hashes instead of checking them.)
+
 Publishing writes two separate folders. Each is self-contained (its own copy of the .NET 10
 runtime), so either one can be deployed, moved or removed without the other:
 
