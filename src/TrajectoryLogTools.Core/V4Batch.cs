@@ -37,6 +37,11 @@ namespace TrajectoryLogTools.Core
         /// <summary>A kV imaging (CBCT) log, left out.</summary>
         Imaging,
         /// <summary>
+        /// Its file in the output folder is open in another program, so it can't be checked: left out
+        /// for now (not called damaged: a file that is only in use must not be written again).
+        /// </summary>
+        OutputInUse,
+        /// <summary>
         /// The output folder holds a damaged (incomplete or unreadable) file under this log's name:
         /// it will be converted again, overwriting that one file (Replace isn't needed).
         /// </summary>
@@ -193,14 +198,22 @@ namespace TrajectoryLogTools.Core
                 var tried = new List<string>();
                 if (File.Exists(item.OutputPath)) tried.Add(item.OutputPath);
                 tried.AddRange(FileUtil.ExistingNumbered(item.OutputPath));
-                string good = null, damage = null;
+                string good = null, damage = null, busy = null;
                 foreach (string t in Enumerable.Reverse(tried))   // the latest attempt first
                 {
-                    string d = Damage(t);
+                    bool inUse;
+                    string d = Damage(t, out inUse);
+                    if (inUse) { if (busy == null) busy = t; continue; }
                     if (d == null) { good = t; break; }
                     if (damage == null) damage = d;
                 }
-                if (good != null)
+                if (good == null && busy != null)
+                {
+                    item.State = V4BatchState.OutputInUse;
+                    item.ExistingOutput = busy;
+                    item.Reason = "in use in the output folder (" + System.IO.Path.GetFileName(busy) + " is open in another program): can't check it, try again later";
+                }
+                else if (good != null)
                 {
                     item.State = V4BatchState.AlreadyConverted;
                     item.ExistingOutput = good;
@@ -230,8 +243,15 @@ namespace TrajectoryLogTools.Core
         /// The checksum needs the whole file, so its result is kept per file for the session and
         /// reused while the file's size and time are unchanged (a refresh doesn't read them all again).
         /// </summary>
-        static string Damage(string output)
+        static string Damage(string output) { bool inUse; return Damage(output, out inUse); }
+
+        /// <summary>
+        /// As Damage; <paramref name="inUse"/> is set (and null returned) when the file is open in another
+        /// program and can't be read just now: that says nothing about the file, so it isn't damage.
+        /// </summary>
+        static string Damage(string output, out bool inUse)
         {
+            inUse = false;
             try
             {
                 LogHeader h = LogHeader.Read(output);
@@ -239,8 +259,10 @@ namespace TrajectoryLogTools.Core
                     return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:N0} of the {1:N0} bytes its header says", h.FileLength, h.ExpectedLength);
                 return ChecksumProblem(output);
             }
+            catch (Exception ex) when (FailureText.IsInUse(ex)) { inUse = true; return null; }
             catch (Exception ex) { return "can't be read: " + ex.Message; }
         }
+
 
         sealed class Checked { public long Length; public DateTime Written; public string Problem; }
         static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Checked> CheckedFiles =
@@ -329,7 +351,8 @@ namespace TrajectoryLogTools.Core
                 item.FailReason = ex != null ? FailureText.Short(ex) : "see the app log";
                 item.Detail = ex != null ? ex.Message : mine.FirstOrDefault(l => l.StartsWith("FAIL", StringComparison.Ordinal)) ?? "";
                 // It left a damaged file behind: converting it again (in this session too) writes a new one.
-                if (item.State == V4BatchState.Convert && File.Exists(item.OutputPath) && Damage(item.OutputPath) != null)
+                bool busy;
+                if (item.State == V4BatchState.Convert && File.Exists(item.OutputPath) && Damage(item.OutputPath, out busy) != null && !busy)
                 {
                     item.State = V4BatchState.DamagedOutput;
                     item.Reason = "damaged in the output folder (the last conversion failed): it will be converted again as " +

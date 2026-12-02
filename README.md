@@ -299,7 +299,9 @@ v5.1 logs to v4.0 and nothing else:
   … (without *Replace*, which would rewrite every log already converted). A program watching the
   folder that picks a file up once and doesn't notice it change (e.g. Mobius) sees the new file. A
   log counts as converted when its file, or any numbered attempt at it, is whole, so it isn't
-  written again on the next listing. The checksum needs the whole file, so each file is read once
+  written again on the next listing. A file that is only **open in another program** (e.g. being
+  read by Mobius) can't be checked; it is listed as *In use: can't check*, not ticked and never
+  called damaged, so it isn't written again as a needless numbered copy. The checksum needs the whole file, so each file is read once
   per session and checked again only when its size or time changes.
 * **Leave out kV imaging (CBCT) logs** (on by default; the default is in Settings): a log with no
   planned MU (every field's MU and the metadata's Original MU are 0) whose energy is kV (Halcyon

@@ -243,6 +243,40 @@ namespace TrajectoryLogTools.Tests
         }
 
         [Fact]
+        public void OutputInUse_IsNotDamage_RetryAfterwardsWritesTheSameFile_NoNumberedCopy()
+        {
+            using (var dir = new TempDir())
+            {
+                string log = dir.Write("in/A_20261020081500.bin", LogBuilder.V51().Build());
+                string outDir = dir.Sub("out");
+                V4BatchItem first = V4Batch.PlanOne(log, outDir, false);
+                Assert.Equal(ExportOutcome.Done, V4Batch.Convert(first, false, new List<string>()));
+                V4Batch.ForgetChecksums();
+
+                using (new FileStream(first.OutputPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))   // another program has it open
+                {
+                    // listed: in use, not damaged, and not ticked
+                    V4BatchItem listed = V4Batch.PlanOne(log, outDir, false);
+                    Assert.Equal(V4BatchState.OutputInUse, listed.State);
+                    Assert.False(listed.WillConvert);
+
+                    // with Replace: fails (file in use) and is NOT marked damaged
+                    V4BatchItem replace = V4Batch.PlanOne(log, outDir, true);
+                    Assert.Equal(ExportOutcome.Failed, V4Batch.Convert(replace, true, new List<string>()));
+                    Assert.Equal("file in use", replace.FailReason);
+                    Assert.Equal(V4BatchState.Convert, replace.State);
+
+                    // released below; then the retry writes the same file again, no _2
+                    first = replace;
+                }
+                Assert.Equal(ExportOutcome.Done, V4Batch.Convert(first, true, new List<string>()));
+                Assert.Equal(first.OutputPath, first.WrittenPath);
+                Assert.False(File.Exists(Path.Combine(outDir, "A_20261020081500_2.bin")));
+                Assert.Equal(V4BatchState.AlreadyConverted, V4Batch.PlanOne(log, outDir, false).State);
+            }
+        }
+
+        [Fact]
         public void Plan_RefusesTheLogsOwnFolder()
         {
             using (var dir = new TempDir())

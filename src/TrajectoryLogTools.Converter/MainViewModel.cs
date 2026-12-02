@@ -64,6 +64,7 @@ namespace TrajectoryLogTools.Converter
             {
                 _status = item.WillConvert ? (item.IsKvImaging ? "To convert (kV imaging (CBCT) log)" : "To convert") : Capitalise(item.Reason);
                 _statusKind = item.WillConvert ? "neutral" : item.State == V4BatchState.AlreadyConverted || item.State == V4BatchState.NotV51 || item.State == V4BatchState.Imaging ? "neutral" : "caution";
+                if (item.State == V4BatchState.OutputInUse) { _status = "In use: can't check"; _detail = Capitalise(item.Reason) + "."; }
             }
         }
 

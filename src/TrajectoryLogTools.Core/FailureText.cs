@@ -12,6 +12,7 @@ namespace TrajectoryLogTools.Core
         /// <summary>A few words for <paramref name="ex"/>: the first match among it and its inner exceptions.</summary>
         public static string Short(Exception ex)
         {
+            if (IsInUse(ex)) return "file in use";
             for (Exception e = ex; e != null; e = e.InnerException)
             {
                 if (e is WriteCheckException) return "read-back mismatch";
@@ -37,6 +38,19 @@ namespace TrajectoryLogTools.Core
             }
             for (Exception e = ex; e != null; e = e.InnerException) if (e is IOException && e.InnerException == null) return "file error";
             return ex is IOException ? "file error" : "error";
+        }
+
+        /// <summary>The file is open in another program (a sharing or lock violation), as opposed to damaged or missing.</summary>
+        public static bool IsInUse(Exception ex)
+        {
+            for (Exception e = ex; e != null; e = e.InnerException)
+            {
+                if (!(e is IOException) || e is FileNotFoundException || e is DirectoryNotFoundException) continue;
+                int code = WindowsCode(e);
+                if (code == 32 || code == 33) return true;
+                if (e.Message.IndexOf("being used by another process", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            }
+            return false;
         }
 
         /// <summary>The Windows error code in an exception's HResult (0x8007xxxx), or 0.</summary>
