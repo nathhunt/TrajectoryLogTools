@@ -387,7 +387,7 @@ namespace TrajectoryLogTools.Converter
         {
             Rows.Clear();
             if (FailedOnly) { foreach (LogRow r in _all.Where(_failedRows.Contains)) Rows.Add(r); }
-            else foreach (LogRow r in _all.Where(r => ShowSkipped || r.CanConvert)) Rows.Add(r);
+            else foreach (LogRow r in _all.Where(r => ShowSkipped || r.CanConvert || r.Outcome != RowOutcome.None)) Rows.Add(r);   // just converted: still listed
             OnPropertyChanged(nameof(ShowSkippedText));
         }
 
@@ -583,8 +583,14 @@ namespace TrajectoryLogTools.Converter
                     case ExportOutcome.Done:
                         row.Outcome = RowOutcome.Converted;
                         row.OnRetry = retry;
+                        bool renamed = item.WrittenPath.Length > 0 && !LogFinder.PathEquals(item.WrittenPath, item.OutputPath);
                         if (item.Retried) { row.Status = "Converted (retried)"; row.StatusKind = "caution"; row.Detail = item.Detail; }
-                        else { row.Status = retry ? "Converted (on retry)" : "Converted"; row.StatusKind = "ok"; }
+                        else
+                        {
+                            row.Status = retry ? "Converted (on retry)" : "Converted";
+                            row.StatusKind = "ok";
+                            if (renamed) row.Detail = "Written as " + Path.GetFileName(item.WrittenPath) + " (the earlier file is damaged and stays).";
+                        }
                         ok++;
                         break;
                     case ExportOutcome.Skipped:

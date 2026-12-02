@@ -119,12 +119,29 @@ namespace TrajectoryLogTools.Tests
                 File.WriteAllBytes(first.OutputPath, new byte[] { 1, 2, 3 });
                 Assert.Equal(V4BatchState.DamagedOutput, V4Batch.PlanOne(log, outDir, false).State);
 
-                // converted again without Replace: just that file is overwritten, in place, and complete
+                // converted again without Replace: written as a new file (A_..._2.bin), the damaged one stays
                 V4BatchItem redo = V4Batch.PlanOne(log, outDir, false);
                 Assert.Equal(V4BatchState.DamagedOutput, redo.State);
+                Assert.EndsWith("it will be converted again as A_20261020081500_2.bin", redo.Reason);
                 Assert.Equal(ExportOutcome.Done, V4Batch.Convert(redo, false, new List<string>()));
-                Assert.Equal(good, File.ReadAllBytes(first.OutputPath));
-                Assert.True(LogHeader.Read(first.OutputPath).IsComplete);
+                string second = Path.Combine(outDir, "A_20261020081500_2.bin");
+                Assert.Equal(second, redo.WrittenPath);
+                Assert.Equal(good, File.ReadAllBytes(second));
+                Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(first.OutputPath));   // left as it was
+                Assert.Equal(V4BatchState.AlreadyConverted, redo.State);                          // ticking it again won't write another
+
+                // listed again: converted (as _2), so nothing more is written
+                V4BatchItem listed = V4Batch.PlanOne(log, outDir, false);
+                Assert.Equal(V4BatchState.AlreadyConverted, listed.State);
+                Assert.Equal(second, listed.ExistingOutput);
+                Assert.Equal("already in the output folder (as A_20261020081500_2.bin)", listed.Reason);
+
+                // _2 damaged too: the next attempt is _3
+                File.WriteAllBytes(second, new byte[] { 4, 5, 6 });
+                V4BatchItem third = V4Batch.PlanOne(log, outDir, false);
+                Assert.Equal(V4BatchState.DamagedOutput, third.State);
+                Assert.Equal(ExportOutcome.Done, V4Batch.Convert(third, false, new List<string>()));
+                Assert.Equal(Path.Combine(outDir, "A_20261020081500_3.bin"), third.WrittenPath);
                 Assert.Equal(V4BatchState.AlreadyConverted, V4Batch.PlanOne(log, outDir, false).State);
 
                 // Replace: converted again, in place, and complete
@@ -183,24 +200,16 @@ namespace TrajectoryLogTools.Tests
                     V4BatchItem once = V4Batch.PlanOne(log, outDir, false);
                     Assert.Equal(ExportOutcome.Done, V4Batch.Convert(once, false, new List<string>()));
                     Assert.True(once.Retried);
-                    Assert.Equal("1st write read back as zeros. Rewritten and checked: OK.", once.Detail);
+                    Assert.Equal("1st write read back as zeros. Written again as A_2.bin and checked: OK.", once.Detail);
                     Assert.Equal("", once.FailReason);
+                    Assert.Equal(Path.Combine(outDir, "A_2.bin"), once.WrittenPath);   // a new file, for programs that picked up the first
 
                     FileUtil.ReadBackForTests = p => new byte[new FileInfo(p).Length];
                     V4BatchItem twice = V4Batch.PlanOne(log, outDir, true);
                     Assert.Equal(ExportOutcome.Failed, V4Batch.Convert(twice, true, new List<string>()));
                     Assert.Equal("read-back mismatch", twice.FailReason);
-                    Assert.StartsWith("Written twice; both read back as zeros. File left damaged at ", twice.Detail);
-                    Assert.True(File.Exists(twice.OutputPath));
-
-                    // left damaged: converting it again overwrites it, even without Replace
-                    V4BatchItem fresh = V4Batch.PlanOne(log, outDir, false);
-                    fresh.State = V4BatchState.Convert;   // as listed before the failed attempt
-                    FileUtil.ReadBackForTests = p => new byte[new FileInfo(p).Length];
-                    V4Batch.Convert(fresh, false, new List<string>());
-                    Assert.Equal(V4BatchState.DamagedOutput, fresh.State);
-                    FileUtil.ReadBackForTests = null;
-                    Assert.Equal(ExportOutcome.Done, V4Batch.Convert(fresh, false, new List<string>()));
+                    Assert.StartsWith("Written twice (A.bin, A_3.bin); both read back as zeros. Both left damaged in ", twice.Detail);
+                    Assert.True(File.Exists(Path.Combine(outDir, "A_3.bin")));
                 }
                 finally { FileUtil.ReadBackForTests = null; }
             }

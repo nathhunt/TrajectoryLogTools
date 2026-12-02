@@ -351,6 +351,34 @@ namespace TrajectoryLogTools.Tests
         }
 
         [Fact]
+        public void WriteVerifiedNewFileOnRetry_SecondWriteIsANewFile_FirstLeft()
+        {
+            using (var dir = new TempDir())
+            {
+                string path = dir.File("x_20261202083502.bin");
+                byte[] data = { 86, 79, 83, 84, 76, 1, 2, 3 };
+                int reads = 0;
+                FileUtil.ReadBackForTests = p => ++reads == 1 ? new byte[data.Length] : File.ReadAllBytes(p);
+                try
+                {
+                    string written;
+                    string note = FileUtil.WriteVerifiedNewFileOnRetry(path, data, false, out written);
+                    Assert.Equal(dir.File("x_20261202083502_2.bin"), written);
+                    Assert.Equal(FileUtil.RetriedNote + "1st write read back as zeros. Written again as x_20261202083502_2.bin and checked: OK.", note);
+                    Assert.True(File.Exists(path));                                 // the first stays
+                    Assert.Equal(data, File.ReadAllBytes(written));
+                    // the date in the name is still found
+                    DateTime d;
+                    Assert.True(LogFinder.TryDateFromName(written, out d));
+                    Assert.Equal(new DateTime(2026, 12, 2, 8, 35, 2), d);
+                }
+                finally { FileUtil.ReadBackForTests = null; }
+                Assert.Equal(dir.File("x_20261202083502_3.bin"), FileUtil.NextNumbered(path));
+                Assert.Equal(new[] { dir.File("x_20261202083502_2.bin") }, FileUtil.ExistingNumbered(path));
+            }
+        }
+
+        [Fact]
         public void DescribeDifference_SaysWhatWasReadBack()
         {
             byte[] w = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };

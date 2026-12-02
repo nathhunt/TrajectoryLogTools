@@ -82,7 +82,26 @@ namespace TrajectoryLogTools.Core
         /// </summary>
         public static string WriteVerified(string path, byte[] data, bool overwrite)
         {
+            string written;
+            return WriteVerified(path, data, overwrite, false, out written);
+        }
+
+        /// <summary>
+        /// As WriteVerified, but when the file doesn't read back the same, the second write goes to a
+        /// new file, <paramref name="path"/> with "_2" (or the next free number) before the extension,
+        /// instead of over the first: a program that has already picked up the first (and won't pick up
+        /// a file again once it has changed) sees a new file. <paramref name="written"/> is the file
+        /// that holds the data in the end.
+        /// </summary>
+        public static string WriteVerifiedNewFileOnRetry(string path, byte[] data, bool overwrite, out string written)
+        {
+            return WriteVerified(path, data, overwrite, true, out written);
+        }
+
+        static string WriteVerified(string path, byte[] data, bool overwrite, bool retryAsNewFile, out string written)
+        {
             string full = Path.GetFullPath(path);
+            written = full;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             AppLog.Debug("Writing " + data.Length.ToString("N0", CultureInfo.InvariantCulture) + " bytes to " + full + (overwrite ? " (replacing it if it is there)" : " (new file)"));
             Write(full, data, overwrite);
@@ -96,21 +115,55 @@ namespace TrajectoryLogTools.Core
                 return null;
             }
 
-            // It didn't read back the same: write it again, in place, and check again.
-            AppLog.Warn("Wrote " + full + " but it didn't read back the same (" + first + "); writing it again", null, "File", full);
-            Write(full, data, true);
-            string second = Check(full, data, out unread);
+            // It didn't read back the same: write it again (in place, or as a new file) and check again.
+            string again = retryAsNewFile ? NextNumbered(full) : full;
+            AppLog.Warn("Wrote " + full + " but it didn't read back the same (" + first + "); writing it again" +
+                        (retryAsNewFile ? " as " + again : ""), null, "File", full);
+            Write(again, data, !retryAsNewFile);
+            written = again;
+            string second = Check(again, data, out unread);
             if (unread != null) return unread;
             if (second == null)
             {
-                AppLog.Warn("Written again and read back the same: " + full + " (" + clock.ElapsedMilliseconds + " ms)", null, "File", full);
-                return RetriedNote + "1st write read back " + Short(first) + ". Rewritten and checked: OK.";
+                AppLog.Warn("Written again and read back the same: " + again + " (" + clock.ElapsedMilliseconds + " ms)", null, "File", again);
+                return RetriedNote + "1st write read back " + Short(first) + ". " +
+                       (retryAsNewFile ? "Written again as " + Path.GetFileName(again) + " and checked: OK." : "Rewritten and checked: OK.");
             }
-            AppLog.Warn("Wrote " + full + " again but it still didn't read back the same (" + second + "); it is left there, damaged", null, "File", full);
-            throw new WriteCheckException(full,
-                "Written twice; " + (Short(first) == Short(second) ? "both read back " + Short(second) : "1st read back " + Short(first) + ", 2nd " + Short(second)) +
-                ". File left damaged at " + full + ". Likely a network share problem: retry later.",
+            AppLog.Warn("Wrote " + again + " but it still didn't read back the same (" + second + "); it is left there, damaged", null, "File", again);
+            string both = Short(first) == Short(second) ? "both read back " + Short(second) : "1st read back " + Short(first) + ", 2nd " + Short(second);
+            throw new WriteCheckException(again,
+                retryAsNewFile
+                    ? "Written twice (" + Path.GetFileName(full) + ", " + Path.GetFileName(again) + "); " + both + ". Both left damaged in " + Path.GetDirectoryName(full) + ". Likely a network share problem: retry later."
+                    : "Written twice; " + both + ". File left damaged at " + full + ". Likely a network share problem: retry later.",
                 first, second);
+        }
+
+        /// <summary>"dir\name_2.bin" for "dir\name.bin" and 2: a later attempt at the same output.</summary>
+        public static string Numbered(string path, int n)
+        {
+            return Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetFileNameWithoutExtension(path) + "_" + n.ToString(CultureInfo.InvariantCulture) + Path.GetExtension(path));
+        }
+
+        /// <summary>The first of name_2, name_3, ... that doesn't exist yet.</summary>
+        public static string NextNumbered(string path)
+        {
+            for (int n = 2; ; n++)
+            {
+                string p = Numbered(path, n);
+                if (!File.Exists(p)) return p;
+            }
+        }
+
+        /// <summary>The numbered attempts that exist (name_2, name_3, ... up to the first missing one), in order.</summary>
+        public static List<string> ExistingNumbered(string path)
+        {
+            var list = new List<string>();
+            for (int n = 2; ; n++)
+            {
+                string p = Numbered(path, n);
+                if (!File.Exists(p)) return list;
+                list.Add(p);
+            }
         }
 
         /// <summary>Tests only: what the read-back check reads (e.g. zeros the first time), on this thread.</summary>

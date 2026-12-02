@@ -32,6 +32,10 @@ namespace TrajectoryLogTools.Core
         public bool NoMlc, ActualOnly;
         // both
         public bool Overwrite, IgnoreCrc;
+        /// <summary>v4.0: the output's file name instead of the log's (e.g. "name_2.bin").</summary>
+        public string OutputFileName;
+        /// <summary>v4.0: a write that doesn't read back the same is written again as a new file (name_2.bin), not over it.</summary>
+        public bool RetryAsNewFile;
 
         public bool HasHeaderEdits { get { return MetaEdits.Count > 0 || SubbeamNames.Count > 0; } }
 
@@ -139,6 +143,8 @@ namespace TrajectoryLogTools.Core
                 o.TimeCsv = j.TimeCsv;
                 o.MetaEdits = j.MetaEdits;
                 o.SubbeamNames = j.SubbeamNames;
+                o.OutputFileName = j.OutputFileName;
+                o.RetryAsNewFile = j.RetryAsNewFile;
                 run("Write the v4.0 log", () => Commands.RunToV4(path, true, o));
             }
             if (j.ToCsv)

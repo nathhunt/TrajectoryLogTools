@@ -294,9 +294,12 @@ v5.1 logs to v4.0 and nothing else:
   the output folder is the log's own folder, or a kV imaging (CBCT) log. A log whose file in the
   output folder is **damaged** (no "VOSTL" signature, a size other than its header says, or a
   checksum (CRC) that doesn't match its contents, which catches corruption anywhere in the file) is
-  listed and ticked
-  as *Damaged: will redo*: converting overwrites just that file, without *Replace* (which would
-  rewrite every log already converted). The checksum needs the whole file, so each file is read once
+  listed and ticked as *Damaged: will redo*. Converting it again leaves the damaged file and writes
+  a **new file** with the attempt number after the name, e.g. `…_20261202083502_2.bin`, then `_3`,
+  … (without *Replace*, which would rewrite every log already converted). A program watching the
+  folder that picks a file up once and doesn't notice it change (e.g. Mobius) sees the new file. A
+  log counts as converted when its file, or any numbered attempt at it, is whole, so it isn't
+  written again on the next listing. The checksum needs the whole file, so each file is read once
   per session and checked again only when its size or time changes.
 * **Leave out kV imaging (CBCT) logs** (on by default; the default is in Settings): a log with no
   planned MU (every field's MU and the metadata's Original MU are 0) whose energy is kV (Halcyon
@@ -313,11 +316,12 @@ v5.1 logs to v4.0 and nothing else:
   isn't there yet (unless *Replace*, which overwrites it in place); it is locked while being
   written, so nothing else can open it half-written; it is written through and flushed to the
   disk or server; then it is read back and compared byte for byte. If it doesn't read back the
-  same, it is written again in place (that needs only write access) and checked again; the log is
-  then *Converted (retried)*, with what the first read-back was (e.g. "read back as zeros"). If the
-  second write doesn't read back the same either, it fails (*Failed: read-back mismatch*) and the
-  file is left where it is, damaged; the app log says what was read back (all zeros, or which
-  bytes differ). **Nothing is ever deleted**: a drop folder may not allow it, and some shares
+  same, it is written again and checked again: by the converter as a new file (`…_2.bin`, see
+  above), by the main app in place (that needs only write access). The log is then *Converted
+  (retried)*, with what the first read-back was (e.g. "read back as zeros") and the file it is in.
+  If the second write doesn't read back the same either, it fails (*Failed: read-back mismatch*)
+  and the files are left where they are, damaged; the app log says what was read back (all zeros,
+  or which bytes differ). **Nothing is ever deleted**: a drop folder may not allow it, and some shares
   report a delete as done without doing it. A file that can't be read back (no read permission) is
   reported as written but not checked.
 * **Converting:** From and To fold to one line (where from, the filter, where to), so the list
@@ -336,8 +340,9 @@ v5.1 logs to v4.0 and nothing else:
 * **Failures and retrying:** a failed log's status says why in a few words (*Failed: read-back
   mismatch*, *access denied*, *file in use*, *network path not found*, …). Selecting the row shows
   the full message under it, with **Copy** and **Retry this log**. After a conversion with
-  failures the main button becomes **↻ Retry N failed**: it converts just those again, overwriting
-  what they left (no *Replace* needed, the good files aren't touched), and the result is updated
+  failures the main button becomes **↻ Retry N failed**: it converts just those again, as new
+  numbered files where they left a damaged one (no *Replace* needed, the good files aren't
+  touched), and the result is updated
   ("Finished: 16 logs converted · 1 on retry"). If the app was closed instead, the next listing
   shows the log as *Damaged: will redo*.
 * **What is written:** the v4.0 log only, always the same way: machine specifier TrueBeam (0),
