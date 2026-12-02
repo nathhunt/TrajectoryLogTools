@@ -276,7 +276,7 @@
                       IsEnabled="{Binding IsBusy, Converter={StaticResource Not}}" />
 
             <!-- stays enabled while converting (so it scrolls and the current log shows); only the ticks are locked -->
-            <DataGrid x:Name="List" ItemsSource="{Binding Rows}" RowDetailsVisibilityMode="VisibleWhenSelected" AutoGenerateColumns="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+            <DataGrid x:Name="List" ItemsSource="{Binding Rows}" RowDetailsVisibilityMode="VisibleWhenSelected" AreRowDetailsFrozen="True" AutoGenerateColumns="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
                       CanUserAddRows="False" CanUserDeleteRows="False" SelectionMode="Extended" RowHeight="30"
                       HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Logs to convert">
                 <DataGrid.RowStyle>
@@ -291,7 +291,9 @@
                 <!-- under the selected row: why it failed (or that it needed a second write), Retry, Copy -->
                 <DataGrid.RowDetailsTemplate>
                     <DataTemplate DataType="{x:Type local:LogRow}">
-                        <Border Padding="36,6,10,8" Visibility="{Binding HasDetail, Converter={StaticResource BoolToVisibility}}">
+                        <!-- as wide as the visible part of the list (not all the columns), so the text wraps and the buttons stay in view -->
+                        <Border Padding="36,6,10,8" Visibility="{Binding HasDetail, Converter={StaticResource BoolToVisibility}}"
+                                Width="{Binding ViewportWidth, RelativeSource={RelativeSource AncestorType=ScrollViewer}}" HorizontalAlignment="Left">
                             <DockPanel>
                                 <Button DockPanel.Dock="Right" Command="{Binding DataContext.CopyDetailCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}" CommandParameter="{Binding}"
                                         Padding="10,4" Margin="8,0,0,0" VerticalAlignment="Top" ToolTip="Copy the file name and these details">
