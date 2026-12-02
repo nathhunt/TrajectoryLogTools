@@ -112,11 +112,19 @@ namespace TrajectoryLogTools.Tests
                 V4BatchItem damaged = V4Batch.PlanOne(log, outDir, false);
                 Assert.Equal(V4BatchState.DamagedOutput, damaged.State);
                 Assert.Contains("damaged", damaged.Reason);
-                Assert.Contains("tick Replace", damaged.Reason);
+                Assert.True(damaged.WillConvert);                       // converted again, without Replace
 
                 // not a log at all
                 File.WriteAllBytes(first.OutputPath, new byte[] { 1, 2, 3 });
                 Assert.Equal(V4BatchState.DamagedOutput, V4Batch.PlanOne(log, outDir, false).State);
+
+                // converted again without Replace: just that file is overwritten, in place, and complete
+                V4BatchItem redo = V4Batch.PlanOne(log, outDir, false);
+                Assert.Equal(V4BatchState.DamagedOutput, redo.State);
+                Assert.Equal(ExportOutcome.Done, V4Batch.Convert(redo, false, new List<string>()));
+                Assert.Equal(good, File.ReadAllBytes(first.OutputPath));
+                Assert.True(LogHeader.Read(first.OutputPath).IsComplete);
+                Assert.Equal(V4BatchState.AlreadyConverted, V4Batch.PlanOne(log, outDir, false).State);
 
                 // Replace: converted again, in place, and complete
                 V4BatchItem again = V4Batch.PlanOne(log, outDir, true);
@@ -157,6 +165,43 @@ namespace TrajectoryLogTools.Tests
                 // all from one folder: no folder shown
                 Assert.True(V4Batch.PlanFiles(new[] { a, cbct }, outDir, false).All(i => i.RelativeDir == ""));
                 Assert.Empty(V4Batch.PlanFiles(new string[0], outDir, false));
+            }
+        }
+
+        [Fact]
+        public void Convert_ReadBackWrong_RetriedOnce_OrFailsWithShortReason()
+        {
+            using (var dir = new TempDir())
+            {
+                string log = dir.Write("in/A.bin", LogBuilder.V51().Build());
+                string outDir = dir.Sub("out");
+                int reads = 0;
+                FileUtil.ReadBackForTests = p => ++reads == 1 ? new byte[new FileInfo(p).Length] : File.ReadAllBytes(p);
+                try
+                {
+                    V4BatchItem once = V4Batch.PlanOne(log, outDir, false);
+                    Assert.Equal(ExportOutcome.Done, V4Batch.Convert(once, false, new List<string>()));
+                    Assert.True(once.Retried);
+                    Assert.Equal("1st write read back as zeros. Rewritten and checked: OK.", once.Detail);
+                    Assert.Equal("", once.FailReason);
+
+                    FileUtil.ReadBackForTests = p => new byte[new FileInfo(p).Length];
+                    V4BatchItem twice = V4Batch.PlanOne(log, outDir, true);
+                    Assert.Equal(ExportOutcome.Failed, V4Batch.Convert(twice, true, new List<string>()));
+                    Assert.Equal("read-back mismatch", twice.FailReason);
+                    Assert.StartsWith("Written twice; both read back as zeros. File left damaged at ", twice.Detail);
+                    Assert.True(File.Exists(twice.OutputPath));
+
+                    // left damaged: converting it again overwrites it, even without Replace
+                    V4BatchItem fresh = V4Batch.PlanOne(log, outDir, false);
+                    fresh.State = V4BatchState.Convert;   // as listed before the failed attempt
+                    FileUtil.ReadBackForTests = p => new byte[new FileInfo(p).Length];
+                    V4Batch.Convert(fresh, false, new List<string>());
+                    Assert.Equal(V4BatchState.DamagedOutput, fresh.State);
+                    FileUtil.ReadBackForTests = null;
+                    Assert.Equal(ExportOutcome.Done, V4Batch.Convert(fresh, false, new List<string>()));
+                }
+                finally { FileUtil.ReadBackForTests = null; }
             }
         }
 

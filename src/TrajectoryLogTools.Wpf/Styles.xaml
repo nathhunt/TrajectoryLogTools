@@ -133,8 +133,6 @@
                     <TextBlock DockPanel.Dock="Left" Style="{StaticResource Icon}" Text="{Binding Icon}" Margin="0,0,10,0" VerticalAlignment="Center" />
                     <TextBlock Text="{Binding Text}" TextWrapping="Wrap" VerticalAlignment="Center" />
                 </DockPanel>
-                <TextBlock Text="{Binding Warning}" TextWrapping="Wrap" Margin="0,6,0,0" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
-                           Visibility="{Binding Warning, Converter={StaticResource NotEmptyToVisibility}}" />
             </StackPanel>
         </Border>
     </DataTemplate>

@@ -102,7 +102,10 @@ namespace TrajectoryLogTools.Core
         /// the outcome is Done when everything asked for was written, Skipped when there was nothing
         /// to do (e.g. v4.0 asked for an already-v4.0 log), Failed when anything failed.
         /// </summary>
-        public static ExportOutcome Run(string path, string outDir, ExportOptions j, List<string> lines)
+        public static ExportOutcome Run(string path, string outDir, ExportOptions j, List<string> lines) { return Run(path, outDir, j, lines, null); }
+
+        /// <summary>As Run; the exceptions of what failed are also added to <paramref name="errors"/> (when given).</summary>
+        public static ExportOutcome Run(string path, string outDir, ExportOptions j, List<string> lines, List<Exception> errors)
         {
             bool anyOk = false, anyFail = false;
             Action<string, Func<List<string>>> run = (what, f) =>
@@ -114,6 +117,7 @@ namespace TrajectoryLogTools.Core
                     catch (Exception ex)
                     {
                         lines.Add("FAIL " + Path.GetFileName(path) + ": " + ex.Message);
+                        errors?.Add(ex);
                         anyFail = true;
                         AppLog.Error(what + " of " + Path.GetFileName(path) + " failed: " + ex.Message, ex);
                     }
