@@ -277,6 +277,82 @@ namespace TrajectoryLogTools.Tests
         }
 
         [Fact]
+        public void Retry_ChecksTheOutputFolderAgain_AGoodFileThereIsNotReplaced()
+        {
+            using (var dir = new TempDir())
+            {
+                string log = dir.Write("in/A_20261020081500.bin", LogBuilder.V51().Build());
+                string outDir = dir.Sub("out");
+                V4BatchItem failed = V4Batch.PlanOne(log, outDir, false);   // listed to convert; say it then failed (file in use)
+                Assert.Equal(V4BatchState.Convert, failed.State);
+
+                // meanwhile another copy of the app wrote it, and a program may have picked it up
+                Assert.Equal(ExportOutcome.Done, V4Batch.Convert(V4Batch.PlanOne(log, outDir, false), false, new List<string>()));
+                DateTime written = DateTime.UtcNow.AddHours(-1);
+                File.SetLastWriteTimeUtc(failed.OutputPath, written);
+
+                var lines = new List<string>();
+                Assert.Equal(ExportOutcome.Skipped, V4Batch.Retry(failed, false, lines));
+                Assert.Equal(written, File.GetLastWriteTimeUtc(failed.OutputPath));   // not rewritten
+                Assert.Equal("SKIP A_20261020081500.bin: already in the output folder", lines.Single());
+                Assert.Equal(V4BatchState.AlreadyConverted, failed.State);
+
+                // only with Replace (the user's choice) is it written again
+                Assert.Equal(ExportOutcome.Done, V4Batch.Retry(failed, true, new List<string>()));
+                Assert.NotEqual(written, File.GetLastWriteTimeUtc(failed.OutputPath));
+            }
+        }
+
+        [Fact]
+        public void Retry_ADamagedFileLeftBehind_IsRedoneAsANewNumberedFile_InUseIsReported()
+        {
+            using (var dir = new TempDir())
+            {
+                string log = dir.Write("in/A_20261020081500.bin", LogBuilder.V51().Build());
+                string outDir = dir.Sub("out");
+                V4BatchItem failed = V4Batch.PlanOne(log, outDir, false);
+                byte[] cut = LogBuilder.V40().Build().Take(300).ToArray();   // a write that failed part-way
+                File.WriteAllBytes(failed.OutputPath, cut);
+
+                Assert.Equal(ExportOutcome.Done, V4Batch.Retry(failed, false, new List<string>()));
+                Assert.Equal(Path.Combine(outDir, "A_20261020081500_2.bin"), failed.WrittenPath);
+                Assert.Equal(cut, File.ReadAllBytes(failed.OutputPath));   // the damaged file stays
+
+                // the new file is in use when retried: reported, nothing written
+                V4Batch.ForgetChecksums();
+                V4BatchItem again = V4Batch.PlanOne(log, outDir, false);
+                again.State = V4BatchState.Convert;
+                using (new FileStream(failed.WrittenPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    var lines = new List<string>();
+                    Assert.Equal(ExportOutcome.Failed, V4Batch.Retry(again, false, lines));
+                    Assert.Equal("file in use", again.FailReason);
+                    Assert.StartsWith("Not converted again: in use in the output folder", again.Detail);
+                }
+                Assert.False(File.Exists(Path.Combine(outDir, "A_20261020081500_3.bin")));
+            }
+        }
+
+        [Fact]
+        public void ExporterRun_ToldTheV4FileWritten_OnlyWhenItWasWritten()
+        {
+            using (var dir = new TempDir())
+            {
+                string log = dir.Write("in/A.bin", LogBuilder.V51().Build());
+                string outDir = dir.Sub("out");
+                var options = new ExportOptions { RetryAsNewFile = true };
+                var written = new WrittenFile();
+                Assert.Equal(ExportOutcome.Done, Exporter.Run(log, outDir, options, new List<string>(), null, written));
+                Assert.Equal(Path.Combine(outDir, "A.bin"), written.Path);
+                Assert.Null(written.RetriedNote);
+
+                var notAgain = new WrittenFile();   // it is there now and Replace is off: nothing written
+                Assert.Equal(ExportOutcome.Failed, Exporter.Run(log, outDir, options, new List<string>(), null, notAgain));
+                Assert.Equal("", notAgain.Path);
+            }
+        }
+
+        [Fact]
         public void Plan_RefusesTheLogsOwnFolder()
         {
             using (var dir = new TempDir())

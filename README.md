@@ -297,8 +297,12 @@ v5.1 logs to v4.0 and nothing else:
   listed and ticked as *Damaged: will redo*. Converting it again leaves the damaged file and writes
   a **new file** with the attempt number after the name, e.g. `…_20261202083502_2.bin`, then `_3`,
   … (without *Replace*, which would rewrite every log already converted). A program watching the
-  folder that picks a file up once and doesn't notice it change (e.g. Mobius) sees the new file. A
-  log counts as converted when its file, or any numbered attempt at it, is whole, so it isn't
+  folder that picks a file up once and doesn't notice it change (e.g. Mobius) sees the new file.
+  The converter never deletes, so the damaged file **stays beside the new one**: such a program
+  sees both and may already have read (or rejected) the damaged one. Whoever looks after it
+  should know to expect the numbered file for the same treatment, and that the one with the
+  highest number is the good copy; the app log names both. Removing the damaged file is left to
+  someone allowed to delete in that folder. A log counts as converted when its file, or any numbered attempt at it, is whole, so it isn't
   written again on the next listing. A file that is only **open in another program** (e.g. being
   read by Mobius) can't be checked; it is listed as *In use: can't check*, not ticked and never
   called damaged, so it isn't written again as a needless numbered copy. The checksum needs the whole file, so each file is read once
@@ -344,7 +348,9 @@ v5.1 logs to v4.0 and nothing else:
   the full message under it, with **Copy** and **Retry this log**. After a conversion with
   failures the main button becomes **↻ Retry N failed**: it converts just those again, as new
   numbered files where they left a damaged one (no *Replace* needed, the good files aren't
-  touched), and the result is updated
+  touched). The output folder is checked again first, so a log whose file is there and whole by
+  then (e.g. another copy of the app wrote it) is skipped, not replaced, unless the conversion
+  was with *Replace*; one still in use says so. The result is updated
   ("Finished: 16 logs converted · 1 on retry"). If the app was closed instead, the next listing
   shows the log as *Damaged: will redo*.
 * **What is written:** the v4.0 log only, always the same way: machine specifier TrueBeam (0),

@@ -169,6 +169,8 @@ namespace TrajectoryLogTools.Converter
         /// <summary>The logs of the last conversion (what the result and Retry are about).</summary>
         List<LogRow> _batch = new List<LogRow>();
         string _batchOutput = "";
+        /// <summary>Replace as it was for the batch: a retry doesn't replace good files unless the batch did.</summary>
+        bool _batchOverwrite;
         bool _cancel;
         int _doneCount, _totalCount;
 
@@ -495,6 +497,7 @@ namespace TrajectoryLogTools.Converter
             _batchOutput = output;
             foreach (LogRow r in _all) { r.Outcome = RowOutcome.None; r.OnRetry = false; }
             bool overwrite = Overwrite;
+            _batchOverwrite = overwrite;
             string from = FolderMode ? (InputFolder ?? "").Trim().Trim('"') + (IncludeSubfolders ? " (with subfolders)" : "") : (ChosenFiles.Count == 1 ? ChosenFiles[0] : ChosenFiles.Count + " chosen files");
             var notConverted = _all.Where(r => !(r.Include && r.CanConvert)).ToList();
             AppLog.Info("Convert " + todo.Count + (todo.Count == 1 ? " log" : " logs") + " to v4.0" +
@@ -508,14 +511,17 @@ namespace TrajectoryLogTools.Converter
 
         bool CanRetry() { return !IsBusy && ShowRetry; }
 
-        /// <summary>Converts the logs that failed in the last conversion again, overwriting what they left.</summary>
+        /// <summary>
+        /// Converts the logs that failed in the last conversion again. The output folder is checked again
+        /// first (V4Batch.Retry): a good file there now is skipped, a damaged one is redone as a new numbered file.
+        /// </summary>
         [RelayCommand(CanExecute = nameof(CanRetry))]
         async Task RetryFailed()
         {
             var todo = _batch.Where(r => r.Failed).ToList();
             if (todo.Count == 0) return;
             AppLog.Info("Retry " + todo.Count + (todo.Count == 1 ? " failed log" : " failed logs"), todo.Select(r => "  " + r.Item.Path));
-            await RunBatch(todo, true, retry: true);
+            await RunBatch(todo, _batchOverwrite, retry: true);
         }
 
         /// <summary>Converts one log that failed again (from its details under the row).</summary>
@@ -525,7 +531,7 @@ namespace TrajectoryLogTools.Converter
             if (row == null || !row.Failed || IsBusy) return;
             if (!_batch.Contains(row)) _batch.Add(row);
             AppLog.Info("Retry the failed log " + row.Item.Path);
-            await RunBatch(new List<LogRow> { row }, true, retry: true);
+            await RunBatch(new List<LogRow> { row }, _batchOverwrite, retry: true);
         }
 
         /// <summary>Copies a row's details (e.g. for an email to IT).</summary>
@@ -539,7 +545,7 @@ namespace TrajectoryLogTools.Converter
 
         /// <summary>
         /// Converts <paramref name="todo"/> (of the current batch), showing progress, then the result for
-        /// the whole batch. A retry overwrites what the earlier attempt left.
+        /// the whole batch. A retry checks the output folder again first (see RetryFailed).
         /// </summary>
         async Task RunBatch(List<LogRow> todo, bool overwrite, bool retry)
         {
@@ -570,7 +576,7 @@ namespace TrajectoryLogTools.Converter
                 var lines = new List<string>();
                 V4BatchItem item = row.Item;
                 ExportOutcome outcome;
-                try { outcome = await Task.Run(() => V4Batch.Convert(item, overwrite, lines)); }
+                try { outcome = await Task.Run(() => retry ? V4Batch.Retry(item, overwrite, lines) : V4Batch.Convert(item, overwrite, lines)); }
                 catch (Exception ex)
                 {
                     outcome = ExportOutcome.Failed;
