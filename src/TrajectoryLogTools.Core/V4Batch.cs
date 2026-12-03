@@ -43,7 +43,8 @@ namespace TrajectoryLogTools.Core
         OutputInUse,
         /// <summary>
         /// The output folder holds a damaged (incomplete or unreadable) file under this log's name:
-        /// it will be converted again, overwriting that one file (Replace isn't needed).
+        /// it will be converted again as a new numbered file (name_2.bin, ...), leaving the damaged one
+        /// where it is (Replace isn't needed).
         /// </summary>
         DamagedOutput,
     }
