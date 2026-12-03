@@ -283,5 +283,35 @@ namespace TrajectoryLogTools.Tests
                 Assert.Equal("b", File.ReadAllText(other));
             }
         }
+
+        [Fact]
+        public void Debug_ABusyLogFile_IsNotMadeWorseByLoggingTheLogsOwnRetries()
+        {
+            using (var dir = new TempDir())
+            {
+                AppLog.Start("TestAppBusy", "1", dir.Sub("Logs"), 30);
+                try
+                {
+                    AppLog.ConfigureDebug(null, true);
+                    string other = dir.File("other.log"), error;
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    long otherWaited;
+                    using (new FileStream(AppLog.FilePath, FileMode.Append, FileAccess.Write, FileShare.None))   // another copy of the app has it
+                    {
+                        var busy = System.Threading.Tasks.Task.Run(() => AppLog.Info("while the log is busy"));   // retries for about a second
+                        System.Threading.Thread.Sleep(100);
+                        var wait = System.Diagnostics.Stopwatch.StartNew();
+                        Assert.True(AppLog.TryAppend(other, "b", out error));
+                        otherWaited = wait.ElapsedMilliseconds;
+                        busy.Wait();
+                    }
+                    // Logging each retry's exception (debug) made every retry wait for the busy file again,
+                    // holding the log's lock: about 13 s for this entry, about 2 s for everyone else's.
+                    Assert.True(otherWaited < 1000, "another entry waited " + otherWaited + " ms");
+                    Assert.True(clock.ElapsedMilliseconds < 5000, "the busy entry took " + clock.ElapsedMilliseconds + " ms");
+                }
+                finally { AppLog.ConfigureDebug(null, false); AppLog.Stop(); }
+            }
+        }
     }
 }

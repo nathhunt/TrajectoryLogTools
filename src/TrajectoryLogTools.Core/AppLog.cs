@@ -349,7 +349,9 @@ namespace TrajectoryLogTools.Core
 
         static void OnFirstChance(object sender, System.Runtime.ExceptionServices.FirstChanceExceptionEventArgs e)
         {
-            if (_inFirstChance || !DebugEnabled) return;   // the log's own retries throw too: not logged
+            // Not logged: the log's own exceptions (a busy file while it holds Gate). Logging them would
+            // wait for that same busy file again with Gate held, holding up every thread's entries.
+            if (_inFirstChance || !DebugEnabled || Monitor.IsEntered(Gate)) return;
             _inFirstChance = true;
             try
             {
