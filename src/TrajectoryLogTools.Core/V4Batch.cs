@@ -355,18 +355,16 @@ namespace TrajectoryLogTools.Core
             o.OutputFileName = System.IO.Path.GetFileName(target);
             var errors = new List<Exception>();
             var mine = new List<string>();
+            var written = new WrittenFile();
             ExportOutcome outcome;
             using (AppLog.Scope("Convert to v4.0", "Log", item.Path, "Target", target, "Replace an existing file", overwrite))
-                outcome = Exporter.Run(item.Path, System.IO.Path.GetDirectoryName(item.OutputPath), o, mine, errors);
+                outcome = Exporter.Run(item.Path, System.IO.Path.GetDirectoryName(item.OutputPath), o, mine, errors, written);
             lines?.AddRange(mine);
-            string ok = mine.FirstOrDefault(l => l.StartsWith("OK", StringComparison.Ordinal));
-            int arrow = ok == null ? -1 : ok.IndexOf(" -> ", StringComparison.Ordinal);
-            if (arrow > 0) item.WrittenPath = ok.Substring(arrow + 4).Trim();
-            string retried = mine.Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("NOTE: " + FileUtil.RetriedNote, StringComparison.Ordinal));
-            if (retried != null)
+            item.WrittenPath = written.Path;
+            if (written.RetriedNote != null)
             {
                 item.Retried = true;
-                item.Detail = retried.Substring(("NOTE: " + FileUtil.RetriedNote).Length);
+                item.Detail = written.RetriedNote;
             }
             if (outcome == ExportOutcome.Done)
             {

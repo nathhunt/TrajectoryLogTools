@@ -334,6 +334,25 @@ namespace TrajectoryLogTools.Tests
         }
 
         [Fact]
+        public void ExporterRun_ToldTheV4FileWritten_OnlyWhenItWasWritten()
+        {
+            using (var dir = new TempDir())
+            {
+                string log = dir.Write("in/A.bin", LogBuilder.V51().Build());
+                string outDir = dir.Sub("out");
+                var options = new ExportOptions { RetryAsNewFile = true };
+                var written = new WrittenFile();
+                Assert.Equal(ExportOutcome.Done, Exporter.Run(log, outDir, options, new List<string>(), null, written));
+                Assert.Equal(Path.Combine(outDir, "A.bin"), written.Path);
+                Assert.Null(written.RetriedNote);
+
+                var notAgain = new WrittenFile();   // it is there now and Replace is off: nothing written
+                Assert.Equal(ExportOutcome.Failed, Exporter.Run(log, outDir, options, new List<string>(), null, notAgain));
+                Assert.Equal("", notAgain.Path);
+            }
+        }
+
+        [Fact]
         public void Plan_RefusesTheLogsOwnFolder()
         {
             using (var dir = new TempDir())
