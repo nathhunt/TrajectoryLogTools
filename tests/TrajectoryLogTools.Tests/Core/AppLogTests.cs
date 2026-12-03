@@ -285,7 +285,7 @@ namespace TrajectoryLogTools.Tests
         }
 
         [Fact]
-        public void Debug_ABusyLogFile_IsNotMadeWorseByLoggingTheLogsOwnRetries()
+        public async System.Threading.Tasks.Task Debug_ABusyLogFile_IsNotMadeWorseByLoggingTheLogsOwnRetries()
         {
             using (var dir = new TempDir())
             {
@@ -303,7 +303,7 @@ namespace TrajectoryLogTools.Tests
                         var wait = System.Diagnostics.Stopwatch.StartNew();
                         Assert.True(AppLog.TryAppend(other, "b", out error));
                         otherWaited = wait.ElapsedMilliseconds;
-                        busy.Wait();
+                        await busy;
                     }
                     // Logging each retry's exception (debug) made every retry wait for the busy file again,
                     // holding the log's lock: about 13 s for this entry, about 2 s for everyone else's.
