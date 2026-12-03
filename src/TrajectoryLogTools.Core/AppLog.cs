@@ -5,7 +5,8 @@
 // A WARN or ERROR says what was being done (the Scope(s) it happened in), the context (source,
 // output folder, ...), the exception in full (type, message, stack trace, every inner exception),
 // the Windows error code in words and, for a file or folder problem, a check of each path
-// involved: does it exist, is it read-only, can this user create files in its folder.
+// involved: does it exist, its size and date, is it read-only, can this user list its folder
+// (only reads: nothing is written to check).
 // Entries written before Start (e.g. while reading the settings) are kept and written once the
 // log has started; without Start (the command-line tool, tests) nothing is written.
 //
@@ -27,7 +28,7 @@
 // on the command line or TRAJECTORYLOGTOOLS_DEBUG=1 in the environment turns it on for one run.
 // While on, the log also has DEBUG entries:
 //   * at start: the environment (Windows, .NET, 64-bit, culture, time zone, memory, command line,
-//     folders and whether they can be written to) and the settings files as they are;
+//     folders) and the settings files as they are;
 //   * every operation (Scope) as it begins and ends, with how long it took;
 //   * the details of each step at the main points: logs found and why each was kept or left out,
 //     each log read (version, samples, axes, fields, MLC), each plan read, each file written and
@@ -566,15 +567,17 @@ namespace TrajectoryLogTools.Core
             catch (Exception e) { return path + ": could not be checked (" + e.GetType().Name + ": " + e.Message + ")"; }
         }
 
+        // Only reads: nothing is written to find out (a test file would be left behind in a folder
+        // where deletes aren't allowed, and creating one says nothing about overwriting or deleting).
+        // What the user may write shows in the error of the operation that failed.
         static string FolderCheck(string folder)
         {
-            string test = Path.Combine(folder, ".tlt-write-check-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp");
             try
             {
-                using (new FileStream(test, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
-                return "folder exists, this user CAN create files in it";
+                using (var e = Directory.EnumerateFileSystemEntries(folder).GetEnumerator()) e.MoveNext();
+                return "folder exists, this user can list it";
             }
-            catch (Exception e) { return "folder exists, this user can NOT create files in it (" + e.GetType().Name + ": " + e.Message + ")"; }
+            catch (Exception e) { return "folder exists, this user can NOT list it (" + e.GetType().Name + ": " + e.Message + ")"; }
         }
 
         /// <summary>Appends; retries for about a second while the file is busy. Never throws.</summary>

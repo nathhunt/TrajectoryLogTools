@@ -70,20 +70,112 @@ namespace TrajectoryLogTools.Core
         ///   * created only if it doesn't exist, unless <paramref name="overwrite"/> (then replaced in place);
         ///   * locked while being written (no other program can open it until it is complete);
         ///   * written through to the disk / server and flushed before it counts as written;
-        ///   * read back and compared byte for byte.
-        /// A failure says which file and which step, in an IOException around the original. If an
-        /// incomplete or wrong file was left, it is removed when that is allowed; otherwise the message
-        /// says it is there and what to do. Returns null when the file was checked, or a note when it
-        /// couldn't be read back to check (e.g. no read permission) - written, but unverified.
+        ///   * read back and compared byte for byte; if it doesn't read back the same, written again in
+        ///     place (that needs only write access) and checked again.
+        /// Nothing is ever deleted: on some shares a delete reports success and does nothing, and a
+        /// drop folder may not allow it. A file that still doesn't read back the same after the second
+        /// write is left where it is (the converter lists it as damaged) and a WriteCheckException says
+        /// so. Other failures say which file and which step, in an IOException around the original.
+        /// Returns null when the file was checked; a note starting with <see cref="RetriedNote"/> when
+        /// it was checked only after the second write; or another note when it couldn't be read back
+        /// to check (e.g. no read permission) - written, but unverified.
         /// </summary>
         public static string WriteVerified(string path, byte[] data, bool overwrite)
         {
+            string written;
+            return WriteVerified(path, data, overwrite, false, out written);
+        }
+
+        /// <summary>
+        /// As WriteVerified, but when the file doesn't read back the same, the second write goes to a
+        /// new file, <paramref name="path"/> with "_2" (or the next free number) before the extension,
+        /// instead of over the first: a program that has already picked up the first (and won't pick up
+        /// a file again once it has changed) sees a new file. <paramref name="written"/> is the file
+        /// that holds the data in the end.
+        /// </summary>
+        public static string WriteVerifiedNewFileOnRetry(string path, byte[] data, bool overwrite, out string written)
+        {
+            return WriteVerified(path, data, overwrite, true, out written);
+        }
+
+        static string WriteVerified(string path, byte[] data, bool overwrite, bool retryAsNewFile, out string written)
+        {
             string full = Path.GetFullPath(path);
-            string dir = Path.GetDirectoryName(full);
-            string step = "create the folder " + dir;
-            bool created = false;
+            written = full;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             AppLog.Debug("Writing " + data.Length.ToString("N0", CultureInfo.InvariantCulture) + " bytes to " + full + (overwrite ? " (replacing it if it is there)" : " (new file)"));
+            Write(full, data, overwrite);
+
+            string unread;
+            string first = Check(full, data, out unread);
+            if (unread != null) return unread;
+            if (first == null)
+            {
+                AppLog.Debug("Written and read back the same: " + full + " (" + clock.ElapsedMilliseconds + " ms)");
+                return null;
+            }
+
+            // It didn't read back the same: write it again (in place, or as a new file) and check again.
+            string again = retryAsNewFile ? NextNumbered(full) : full;
+            AppLog.Warn("Wrote " + full + " but it didn't read back the same (" + first + "); writing it again" +
+                        (retryAsNewFile ? " as " + again : ""), null, "File", full);
+            Write(again, data, !retryAsNewFile);
+            written = again;
+            string second = Check(again, data, out unread);
+            if (unread != null) return unread;
+            if (second == null)
+            {
+                AppLog.Warn("Written again and read back the same: " + again + " (" + clock.ElapsedMilliseconds + " ms)", null, "File", again);
+                return RetriedNote + "1st write read back " + Short(first) + ". " +
+                       (retryAsNewFile ? "Written again as " + Path.GetFileName(again) + " and checked: OK." : "Rewritten and checked: OK.");
+            }
+            AppLog.Warn("Wrote " + again + " but it still didn't read back the same (" + second + "); it is left there, damaged", null, "File", again);
+            string both = Short(first) == Short(second) ? "both read back " + Short(second) : "1st read back " + Short(first) + ", 2nd " + Short(second);
+            throw new WriteCheckException(again,
+                retryAsNewFile
+                    ? "Written twice (" + Path.GetFileName(full) + ", " + Path.GetFileName(again) + "); " + both + ". Both left damaged in " + Path.GetDirectoryName(full) + ". Likely a network share problem: retry later."
+                    : "Written twice; " + both + ". File left damaged at " + full + ". Likely a network share problem: retry later.",
+                first, second);
+        }
+
+        /// <summary>"dir\name_2.bin" for "dir\name.bin" and 2: a later attempt at the same output.</summary>
+        public static string Numbered(string path, int n)
+        {
+            return Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetFileNameWithoutExtension(path) + "_" + n.ToString(CultureInfo.InvariantCulture) + Path.GetExtension(path));
+        }
+
+        /// <summary>The first of name_2, name_3, ... that doesn't exist yet.</summary>
+        public static string NextNumbered(string path)
+        {
+            for (int n = 2; ; n++)
+            {
+                string p = Numbered(path, n);
+                if (!File.Exists(p)) return p;
+            }
+        }
+
+        /// <summary>The numbered attempts that exist (name_2, name_3, ... up to the first missing one), in order.</summary>
+        public static List<string> ExistingNumbered(string path)
+        {
+            var list = new List<string>();
+            for (int n = 2; ; n++)
+            {
+                string p = Numbered(path, n);
+                if (!File.Exists(p)) return list;
+                list.Add(p);
+            }
+        }
+
+        /// <summary>Tests only: what the read-back check reads (e.g. zeros the first time), on this thread.</summary>
+        [ThreadStatic] internal static Func<string, byte[]> ReadBackForTests;
+
+        /// <summary>The start of WriteVerified's note when the file was checked only after a second write.</summary>
+        public const string RetriedNote = "Retried: ";
+
+        static void Write(string full, byte[] data, bool overwrite)
+        {
+            string dir = Path.GetDirectoryName(full);
+            string step = "create the folder " + dir;
             try
             {
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
@@ -91,7 +183,6 @@ namespace TrajectoryLogTools.Core
                 using (var f = new FileStream(full, overwrite ? FileMode.Create : FileMode.CreateNew, FileAccess.Write, FileShare.None,
                                               81920, FileOptions.WriteThrough))
                 {
-                    created = true;
                     step = "write " + data.Length.ToString("N0", CultureInfo.InvariantCulture) + " bytes to " + full;
                     f.Write(data, 0, data.Length);
                     step = "flush " + full + " to the disk";
@@ -100,51 +191,65 @@ namespace TrajectoryLogTools.Core
             }
             catch (Exception ex) when (IsFileError(ex))
             {
-                throw new IOException("Could not write " + full + " (while trying to " + step + "): " + ex.Message + (created ? Leftover(full) : ""), ex);
+                bool partial = (step.StartsWith("write", StringComparison.Ordinal) || step.StartsWith("flush", StringComparison.Ordinal)) && File.Exists(full);
+                throw new IOException("Could not write " + full + " (while trying to " + step + "): " + ex.Message +
+                                      (partial ? " A partial file may be left there; convert it again to replace it." : ""), ex);
             }
+        }
 
-            // read it back and compare
+        /// <summary>
+        /// Reads the file back: null when it is the same as <paramref name="data"/>, otherwise what was
+        /// read (see <see cref="DescribeDifference"/>). <paramref name="unread"/> is set (and null
+        /// returned) when it can't be read back at all.
+        /// </summary>
+        static string Check(string full, byte[] data, out string unread)
+        {
+            unread = null;
             byte[] back;
-            try { back = File.ReadAllBytes(full); }
+            try { back = ReadBackForTests != null ? ReadBackForTests(full) : File.ReadAllBytes(full); }
             catch (Exception ex) when (IsFileError(ex))
             {
-                string note = "Written, but it could not be read back to check it (" + ex.GetType().Name + ": " + ex.Message + "): " + full;
-                AppLog.Warn(note, ex, "File", full);
-                return note;
+                unread = "Written, but it could not be read back to check it (" + ex.GetType().Name + ": " + ex.Message + "): " + full;
+                AppLog.Warn(unread, ex, "File", full);
+                return null;
             }
-            if (back.Length != data.Length || !BytesEqual(back, data))
-            {
-                int at = 0;
-                while (at < Math.Min(back.Length, data.Length) && back[at] == data[at]) at++;
-                throw new IOException("Wrote " + full + " but it does not read back the same: " +
-                                      back.Length.ToString("N0", CultureInfo.InvariantCulture) + " bytes read, " +
-                                      data.Length.ToString("N0", CultureInfo.InvariantCulture) + " written, first difference at byte " +
-                                      at.ToString("N0", CultureInfo.InvariantCulture) + "." + Leftover(full));
-            }
-            AppLog.Debug("Written and read back the same: " + full + " (" + clock.ElapsedMilliseconds + " ms)");
-            return null;
+            return DescribeDifference(data, back);
+        }
+
+        /// <summary>
+        /// Null when <paramref name="read"/> is the same as <paramref name="written"/>; otherwise what
+        /// was read, e.g. "all 7,545,722 bytes read back as zeros" or "12 of 7,545,722 bytes differ
+        /// (bytes 4,096 to 4,107); written 56 4F 53 54 …, read 00 00 00 00 …".
+        /// </summary>
+        public static string DescribeDifference(byte[] written, byte[] read)
+        {
+            if (read.Length == written.Length && BytesEqual(read, written)) return null;
+            var inv = CultureInfo.InvariantCulture;
+            int n = Math.Min(read.Length, written.Length);
+            int first = -1, last = -1, count = 0;
+            for (int i = 0; i < n; i++)
+                if (read[i] != written[i]) { if (first < 0) first = i; last = i; count++; }
+            bool zeros = read.Length > 0 && read.All(b => b == 0);
+            string size = read.Length == written.Length ? "" : read.Length.ToString("N0", inv) + " bytes read, " + written.Length.ToString("N0", inv) + " written; ";
+            if (zeros) return size + "all " + read.Length.ToString("N0", inv) + " bytes read back as zeros";
+            if (first < 0) return size.TrimEnd(' ', ';');   // same as far as both go, different length
+            Func<byte[], string> hex = b => string.Join(" ", b.Skip(first).Take(8).Select(x => x.ToString("X2", inv))) + " …";
+            return size + count.ToString("N0", inv) + " of " + written.Length.ToString("N0", inv) + " bytes differ (bytes " +
+                   first.ToString("N0", inv) + " to " + last.ToString("N0", inv) + "); written " + hex(written) + ", read " + hex(read);
+        }
+
+        /// <summary>"as zeros", "short", or "differently": what a difference was, in a word or two.</summary>
+        static string Short(string difference)
+        {
+            if (difference.Contains("as zeros")) return "as zeros";
+            if (difference.Contains("bytes read,")) return "a different size";
+            return "differently";
         }
 
         static bool BytesEqual(byte[] a, byte[] b)
         {
             for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
             return true;
-        }
-
-        /// <summary>Removes an incomplete or wrong output if allowed; says what happened, for the error message.</summary>
-        static string Leftover(string full)
-        {
-            try
-            {
-                if (!File.Exists(full)) return "";
-                File.Delete(full);
-                return " The incomplete file was removed.";
-            }
-            catch (Exception ex)
-            {
-                return " An incomplete file was left at " + full + " and could not be removed (" + ex.Message + "): it must be removed by someone allowed to, " +
-                       "or the log converted again with 'Replace logs already in the output folder' ticked.";
-            }
         }
 
         /// <summary>The whole file, or an IOException that names the file (and what it is) around the original.</summary>
@@ -230,6 +335,22 @@ namespace TrajectoryLogTools.Core
             Array.Clear(b, offset, length);
             byte[] bytes = wide ? Encoding.Unicode.GetBytes(value) : Encoding.UTF8.GetBytes(value);   // UTF-8 = ASCII for plain text
             Buffer.BlockCopy(bytes, 0, b, offset, Math.Min(bytes.Length, length - (wide ? 2 : 1)));
+        }
+    }
+
+    /// <summary>
+    /// A file was written (twice) but didn't read back the same. The file is left where it is
+    /// (nothing is deleted); <see cref="Exception.Message"/> says so in a sentence or two.
+    /// </summary>
+    public sealed class WriteCheckException : IOException
+    {
+        public string FilePath { get; }
+        /// <summary>What the first and the second read-back were (see FileUtil.DescribeDifference).</summary>
+        public string FirstDifference { get; }
+        public string SecondDifference { get; }
+        public WriteCheckException(string path, string message, string first, string second) : base(message)
+        {
+            FilePath = path; FirstDifference = first; SecondDifference = second;
         }
     }
 }

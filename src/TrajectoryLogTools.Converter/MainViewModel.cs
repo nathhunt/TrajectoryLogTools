@@ -42,13 +42,30 @@ namespace TrajectoryLogTools.Converter
         [ObservableProperty] private string _statusKind = "neutral";
         /// <summary>Being converted now (highlighted, and kept in view).</summary>
         [ObservableProperty] private bool _isCurrent;
+        /// <summary>Shown under the row when it is selected: why it failed, or that it needed a second write ("" for none).</summary>
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(HasDetail))]
+        private string _detail = "";
+        public bool HasDetail { get { return !string.IsNullOrEmpty(Detail); } }
+        /// <summary>What the last conversion of it did.</summary>
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(Failed))]
+        private RowOutcome _outcome;
+        public bool Failed { get { return Outcome == RowOutcome.Failed; } }
+        /// <summary>Converted when the user retried it (after it had failed).</summary>
+        public bool OnRetry { get; set; }
 
         public LogRow(V4BatchItem item)
         {
             Item = item;
             _include = item.WillConvert;
-            _status = item.WillConvert ? (item.IsKvImaging ? "To convert (kV imaging (CBCT) log)" : "To convert") : Capitalise(item.Reason);
-            _statusKind = item.WillConvert ? "neutral" : item.State == V4BatchState.AlreadyConverted || item.State == V4BatchState.NotV51 || item.State == V4BatchState.Imaging ? "neutral" : "caution";
+            if (item.State == V4BatchState.DamagedOutput) { _status = "Damaged: will redo"; _statusKind = "caution"; _detail = Capitalise(item.Reason) + "."; }
+            else
+            {
+                _status = item.WillConvert ? (item.IsKvImaging ? "To convert (kV imaging (CBCT) log)" : "To convert") : Capitalise(item.Reason);
+                _statusKind = item.WillConvert ? "neutral" : item.State == V4BatchState.AlreadyConverted || item.State == V4BatchState.NotV51 || item.State == V4BatchState.Imaging ? "neutral" : "caution";
+                if (item.State == V4BatchState.OutputInUse) { _status = "In use: can't check"; _detail = Capitalise(item.Reason) + "."; }
+            }
         }
 
         /// <summary>The reason with a capital first letter, except a unit such as "kV".</summary>
@@ -58,6 +75,8 @@ namespace TrajectoryLogTools.Converter
             return char.ToUpper(reason[0]) + reason.Substring(1);
         }
     }
+
+    public enum RowOutcome { None, Converted, Skipped, Failed, Cancelled }
 
     public partial class MainViewModel : ObservableObject
     {
@@ -101,7 +120,7 @@ namespace TrajectoryLogTools.Converter
         [ObservableProperty] private string _result = "";
         /// <summary>A conversion has finished and its result panel is showing.</summary>
         [ObservableProperty]
-        [NotifyPropertyChangedFor(nameof(ShowPanel), nameof(TaskbarState), nameof(TaskbarValue), nameof(ShowFromTo), nameof(ShowFolded))]
+        [NotifyPropertyChangedFor(nameof(ShowPanel), nameof(TaskbarState), nameof(TaskbarValue), nameof(ShowFromTo), nameof(ShowFolded), nameof(ShowRetry), nameof(ShowConvert))]
         private bool _isDone;
 
         // the status panel above the buttons: progress while converting, then the result
@@ -132,15 +151,24 @@ namespace TrajectoryLogTools.Converter
         [NotifyPropertyChangedFor(nameof(ShowFailedText))]
         private bool _failedOnly;
         [ObservableProperty]
-        [NotifyPropertyChangedFor(nameof(ShowFailedText), nameof(HasFailed))]
+        [NotifyPropertyChangedFor(nameof(ShowFailedText), nameof(HasFailed), nameof(ShowRetry), nameof(ShowConvert), nameof(RetryFailedText))]
         private int _failedCount;
         public bool HasFailed { get { return FailedCount > 0; } }
+        /// <summary>After a conversion with failures, the main button retries them instead of converting.</summary>
+        public bool ShowRetry { get { return IsDone && FailedCount > 0; } }
+        public bool ShowConvert { get { return !ShowRetry; } }
+        public string RetryFailedText { get { return "↻ Retry " + FailedCount + " failed"; } }
+        /// <summary>"1 retried" (needed a second write) and / or "1 on retry" (retried by the user), beside the result; "" for none.</summary>
+        [ObservableProperty] private string _panelBadge = "";
         public string ShowFailedText { get { return FailedOnly ? "Show all" : "Show failed (" + FailedCount + ")"; } }
         /// <summary>Raised when a conversion ends (the window flashes in the taskbar if it isn't in front).</summary>
         public event EventHandler Finished;
         /// <summary>Raised when the row being converted changes (the window scrolls it into view).</summary>
         public event EventHandler<LogRow> CurrentRowChanged;
         HashSet<LogRow> _failedRows = new HashSet<LogRow>();
+        /// <summary>The logs of the last conversion (what the result and Retry are about).</summary>
+        List<LogRow> _batch = new List<LogRow>();
+        string _batchOutput = "";
         bool _cancel;
         int _doneCount, _totalCount;
 
@@ -333,12 +361,12 @@ namespace TrajectoryLogTools.Converter
                 int convert = _all.Count(r => r.CanConvert), already = _all.Count(r => r.Item.State == V4BatchState.AlreadyConverted),
                     v4 = _all.Count(r => r.Item.State == V4BatchState.NotV51), imaging = _all.Count(r => r.Item.State == V4BatchState.Imaging),
                     damaged = _all.Count(r => r.Item.State == V4BatchState.DamagedOutput),
-                    other = _all.Count - convert - already - v4 - imaging - damaged;
-                var parts = new List<string> { convert + (convert == 1 ? " log to convert" : " logs to convert") };
+                    other = _all.Count - convert - already - v4 - imaging;
+                var parts = new List<string> { convert + (convert == 1 ? " log to convert" : " logs to convert") + (damaged > 0 ? " (" + damaged + " damaged, will redo)" : "") };
                 if (already > 0) parts.Add(already + " already converted");
                 if (v4 > 0) parts.Add(v4 + " already v4.0");
                 if (imaging > 0) parts.Add(imaging + (imaging == 1 ? " CBCT log left out" : " CBCT logs left out"));
-                if (damaged > 0) parts.Add(damaged + (damaged == 1 ? " damaged file in the output folder (tick Replace)" : " damaged files in the output folder (tick Replace)"));
+
                 if (other > 0) parts.Add(other + " that can't be converted");
                 ListSummary = string.Join(" · ", parts) + (folderMode && Filter.IsActive ? "  (" + Filter.Describe() + ")" : "");
             }
@@ -360,7 +388,7 @@ namespace TrajectoryLogTools.Converter
         {
             Rows.Clear();
             if (FailedOnly) { foreach (LogRow r in _all.Where(_failedRows.Contains)) Rows.Add(r); }
-            else foreach (LogRow r in _all.Where(r => ShowSkipped || r.CanConvert)) Rows.Add(r);
+            else foreach (LogRow r in _all.Where(r => ShowSkipped || r.CanConvert || r.Outcome != RowOutcome.None)) Rows.Add(r);   // just converted: still listed
             OnPropertyChanged(nameof(ShowSkippedText));
         }
 
@@ -463,16 +491,9 @@ namespace TrajectoryLogTools.Converter
             FromSummary = FolderMode ? (InputFolder ?? "").Trim().Trim('"') + (IncludeSubfolders ? " (with subfolders)" : "") + (Filter.IsActive ? " · " + Filter.Describe() : "")
                                      : ChosenFilesText;
             ToSummary = output;
-            _cancel = false;
-            IsCancelling = false;
-            _doneCount = 0;
-            _totalCount = todo.Count;
-            foreach (LogRow r in todo) { r.Status = "Waiting"; r.StatusKind = "neutral"; }
-            int ok = 0, failed = 0, skipped = 0;
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            ShowRunning(null, ok, failed, skipped);
-            IsBusy = true;
-            ConvertCommand.NotifyCanExecuteChanged();
+            _batch = todo;
+            _batchOutput = output;
+            foreach (LogRow r in _all) { r.Outcome = RowOutcome.None; r.OnRetry = false; }
             bool overwrite = Overwrite;
             string from = FolderMode ? (InputFolder ?? "").Trim().Trim('"') + (IncludeSubfolders ? " (with subfolders)" : "") : (ChosenFiles.Count == 1 ? ChosenFiles[0] : ChosenFiles.Count + " chosen files");
             var notConverted = _all.Where(r => !(r.Include && r.CanConvert)).ToList();
@@ -482,6 +503,59 @@ namespace TrajectoryLogTools.Converter
                         Environment.NewLine + FixedOptions +
                         (notConverted.Count > 0 ? Environment.NewLine + "Not converted: " + notConverted.Count + " (" +
                             string.Join(", ", notConverted.GroupBy(r => r.CanConvert ? "unticked" : r.Item.Reason).Select(g => g.Count() + " " + g.Key)) + ")" : ""));
+            await RunBatch(todo, overwrite, retry: false);
+        }
+
+        bool CanRetry() { return !IsBusy && ShowRetry; }
+
+        /// <summary>Converts the logs that failed in the last conversion again, overwriting what they left.</summary>
+        [RelayCommand(CanExecute = nameof(CanRetry))]
+        async Task RetryFailed()
+        {
+            var todo = _batch.Where(r => r.Failed).ToList();
+            if (todo.Count == 0) return;
+            AppLog.Info("Retry " + todo.Count + (todo.Count == 1 ? " failed log" : " failed logs"), todo.Select(r => "  " + r.Item.Path));
+            await RunBatch(todo, true, retry: true);
+        }
+
+        /// <summary>Converts one log that failed again (from its details under the row).</summary>
+        [RelayCommand]
+        async Task RetryRow(LogRow row)
+        {
+            if (row == null || !row.Failed || IsBusy) return;
+            if (!_batch.Contains(row)) _batch.Add(row);
+            AppLog.Info("Retry the failed log " + row.Item.Path);
+            await RunBatch(new List<LogRow> { row }, true, retry: true);
+        }
+
+        /// <summary>Copies a row's details (e.g. for an email to IT).</summary>
+        [RelayCommand]
+        void CopyDetail(LogRow row)
+        {
+            if (row == null || !row.HasDetail) return;
+            try { Clipboard.SetText(row.File + ": " + row.Status + Environment.NewLine + row.Detail); }
+            catch (Exception ex) { AppLog.Warn("Couldn't copy to the clipboard", ex); }
+        }
+
+        /// <summary>
+        /// Converts <paramref name="todo"/> (of the current batch), showing progress, then the result for
+        /// the whole batch. A retry overwrites what the earlier attempt left.
+        /// </summary>
+        async Task RunBatch(List<LogRow> todo, bool overwrite, bool retry)
+        {
+            IsDone = false;
+            if (FailedOnly) { FailedOnly = false; FillRows(); }
+            _cancel = false;
+            IsCancelling = false;
+            _doneCount = 0;
+            _totalCount = todo.Count;
+            foreach (LogRow r in todo) { r.Status = "Waiting"; r.StatusKind = "neutral"; r.Detail = ""; r.Outcome = RowOutcome.None; }
+            int ok = 0, failed = 0, skipped = 0;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            ShowRunning(null, ok, failed, skipped);
+            IsBusy = true;
+            ConvertCommand.NotifyCanExecuteChanged();
+            RetryFailedCommand.NotifyCanExecuteChanged();
             var logLines = new List<string>();
             int cancelledAt = -1;
             for (int i = 0; i < todo.Count; i++)
@@ -500,17 +574,41 @@ namespace TrajectoryLogTools.Converter
                 catch (Exception ex)
                 {
                     outcome = ExportOutcome.Failed;
+                    item.FailReason = FailureText.Short(ex);
+                    item.Detail = ex.Message;
                     lines.Add("FAIL " + item.FileName + ": " + ex.Message);
                     AppLog.Error("Conversion of " + item.FileName + " failed: " + ex.Message, ex, "Log", item.Path, "Target", item.OutputPath);
                 }
-                string detail = lines.FirstOrDefault(l => l.StartsWith("FAIL", StringComparison.Ordinal) || l.StartsWith("SKIP", StringComparison.Ordinal)) ?? "";
-                int colon = detail.IndexOf(": ", StringComparison.Ordinal);
-                if (colon > 0) detail = detail.Substring(colon + 2);
                 switch (outcome)
                 {
-                    case ExportOutcome.Done: row.Status = "Converted"; row.StatusKind = "ok"; ok++; break;
-                    case ExportOutcome.Skipped: row.Status = "Skipped: " + detail; row.StatusKind = "neutral"; skipped++; break;
-                    default: row.Status = "Failed: " + detail; row.StatusKind = "critical"; failed++; _failedRows.Add(row); break;
+                    case ExportOutcome.Done:
+                        row.Outcome = RowOutcome.Converted;
+                        row.OnRetry = retry;
+                        bool renamed = item.WrittenPath.Length > 0 && !LogFinder.PathEquals(item.WrittenPath, item.OutputPath);
+                        if (item.Retried) { row.Status = "Converted (retried)"; row.StatusKind = "caution"; row.Detail = item.Detail; }
+                        else
+                        {
+                            row.Status = retry ? "Converted (on retry)" : "Converted";
+                            row.StatusKind = "ok";
+                            if (renamed) row.Detail = "Written as " + Path.GetFileName(item.WrittenPath) + " (the earlier file is damaged and stays).";
+                        }
+                        ok++;
+                        break;
+                    case ExportOutcome.Skipped:
+                        string why = lines.FirstOrDefault(l => l.StartsWith("SKIP", StringComparison.Ordinal)) ?? "";
+                        int colon = why.IndexOf(": ", StringComparison.Ordinal);
+                        row.Outcome = RowOutcome.Skipped;
+                        row.Status = "Skipped" + (colon > 0 ? ": " + why.Substring(colon + 2) : "");
+                        row.StatusKind = "neutral";
+                        skipped++;
+                        break;
+                    default:
+                        row.Outcome = RowOutcome.Failed;
+                        row.Status = "Failed: " + (item.FailReason.Length > 0 ? item.FailReason : "see the app log");
+                        row.StatusKind = "critical";
+                        row.Detail = item.Detail;
+                        failed++;
+                        break;
                 }
                 row.IsCurrent = false;
                 logLines.AddRange(lines.Count > 0 ? lines : new List<string> { row.Status + "  " + item.Path });
@@ -519,17 +617,24 @@ namespace TrajectoryLogTools.Converter
                 ShowRunning(null, ok, failed, skipped);
             }
             if (cancelledAt >= 0)
-                foreach (LogRow r in todo.Skip(cancelledAt)) { r.Status = "Not converted (cancelled)"; r.StatusKind = "caution"; }
+                foreach (LogRow r in todo.Skip(cancelledAt)) { r.Status = "Not converted (cancelled)"; r.StatusKind = "caution"; r.Outcome = RowOutcome.Cancelled; }
             clock.Stop();
 
-            Result = (cancelledAt >= 0 ? "Cancelled: " + ok + " of " + todo.Count + " converted" : ok + " converted") +
+            Result = (retry ? "Retry: " : "") + (cancelledAt >= 0 ? "Cancelled: " + ok + " of " + todo.Count + " converted" : ok + " converted") +
                      (skipped > 0 ? ", " + skipped + " skipped" : "") + (failed > 0 ? ", " + failed + " failed" : "") + ".";
             AppLog.Info("Conversion finished: " + Result + " (" + Elapsed(clock.Elapsed) + ")", logLines);
             foreach (LogRow r in todo) r.Include = false;   // done; a later Convert won't repeat them (before IsDone: ticks clear the result)
-            ShowFinished(cancelledAt >= 0, ok, failed, skipped, todo.Count, output, clock.Elapsed);
+            // the result is for the whole batch (a retry updates it)
+            ShowFinished(cancelledAt >= 0, _batch.Count(r => r.Outcome == RowOutcome.Converted), _batch.Count(r => r.Failed),
+                         _batch.Count(r => r.Outcome == RowOutcome.Skipped), _batch.Count, _batchOutput, clock.Elapsed);
+            _failedRows = new HashSet<LogRow>(_batch.Where(r => r.Failed));
+            int autoRetried = _batch.Count(r => r.Outcome == RowOutcome.Converted && r.Item.Retried);
+            int onRetry = _batch.Count(r => r.Outcome == RowOutcome.Converted && r.OnRetry);
+            PanelBadge = string.Join(" · ", new[] { autoRetried > 0 ? autoRetried + " retried" : null, onRetry > 0 ? onRetry + " on retry" : null }.Where(x => x != null));
             IsBusy = false;
             IsDone = true;
             ConvertCommand.NotifyCanExecuteChanged();
+            RetryFailedCommand.NotifyCanExecuteChanged();
             Finished?.Invoke(this, EventArgs.Empty);
         }
 
@@ -611,6 +716,7 @@ namespace TrajectoryLogTools.Converter
             bool wasFiltered = FailedOnly;
             FailedOnly = false;
             FailedCount = 0;
+            PanelBadge = "";
             _failedRows.Clear();
             if (wasFiltered) FillRows();
         }

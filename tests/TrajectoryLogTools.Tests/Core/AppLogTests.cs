@@ -199,7 +199,7 @@ namespace TrajectoryLogTools.Tests
                     Assert.Contains("Path checks, as ", text);
                     // the path checks show full, normalised paths
                     Assert.Contains(Path.GetFullPath(source) + ": file, 3 bytes", text);
-                    Assert.Contains(Path.GetFullPath(outDir) + ": folder exists, this user CAN create files in it", text);
+                    Assert.Contains(Path.GetFullPath(outDir) + ": folder exists, this user can list it", text);
                     // no test files left behind by the checks
                     Assert.Empty(Directory.GetFiles(outDir));
                 }

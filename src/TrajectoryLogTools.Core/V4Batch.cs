@@ -36,7 +36,15 @@ namespace TrajectoryLogTools.Core
         SameFolder,
         /// <summary>A kV imaging (CBCT) log, left out.</summary>
         Imaging,
-        /// <summary>The output folder holds a damaged (incomplete or unreadable) file under this log's name.</summary>
+        /// <summary>
+        /// Its file in the output folder is open in another program, so it can't be checked: left out
+        /// for now (not called damaged: a file that is only in use must not be written again).
+        /// </summary>
+        OutputInUse,
+        /// <summary>
+        /// The output folder holds a damaged (incomplete or unreadable) file under this log's name:
+        /// it will be converted again, overwriting that one file (Replace isn't needed).
+        /// </summary>
         DamagedOutput,
     }
 
@@ -55,7 +63,17 @@ namespace TrajectoryLogTools.Core
         public V4BatchState State { get; set; }
         /// <summary>Why it is not converted, in a few words ("" when it is).</summary>
         public string Reason { get; set; } = "";
-        public bool WillConvert { get { return State == V4BatchState.Convert; } }
+        public bool WillConvert { get { return State == V4BatchState.Convert || State == V4BatchState.DamagedOutput; } }
+        /// <summary>After Convert: why it failed, in a few words ("read-back mismatch", "access denied", ...); "" if it didn't.</summary>
+        public string FailReason { get; set; } = "";
+        /// <summary>After Convert: the full message of the failure, or of a second write that was needed ("" if neither).</summary>
+        public string Detail { get; set; } = "";
+        /// <summary>After Convert: written, but checked only after a second write.</summary>
+        public bool Retried { get; set; }
+        /// <summary>After Convert: the file that holds the v4.0 log (OutputPath, or a numbered one such as name_2.bin).</summary>
+        public string WrittenPath { get; set; } = "";
+        /// <summary>When listing: the good v4.0 file already there (OutputPath, or a numbered one such as name_2.bin).</summary>
+        public string ExistingOutput { get; set; } = "";
         /// <summary>A kV imaging (CBCT) log (whether or not it is left out).</summary>
         public bool IsKvImaging { get; set; }
     }
@@ -174,20 +192,40 @@ namespace TrajectoryLogTools.Core
                 item.State = V4BatchState.SameFolder;
                 item.Reason = "the output folder is this log's own folder";
             }
-            else if (!overwrite && File.Exists(item.OutputPath))
+            else if (!overwrite)
             {
-                string damage = Damage(item.OutputPath);
-                if (damage == null)
+                // the log's file and any later attempts at it (name_2.bin, name_3.bin, ...): converted if any is whole
+                var tried = new List<string>();
+                if (File.Exists(item.OutputPath)) tried.Add(item.OutputPath);
+                tried.AddRange(FileUtil.ExistingNumbered(item.OutputPath));
+                string good = null, damage = null, busy = null;
+                foreach (string t in Enumerable.Reverse(tried))   // the latest attempt first
+                {
+                    bool inUse;
+                    string d = Damage(t, out inUse);
+                    if (inUse) { if (busy == null) busy = t; continue; }
+                    if (d == null) { good = t; break; }
+                    if (damage == null) damage = d;
+                }
+                if (good == null && busy != null)
+                {
+                    item.State = V4BatchState.OutputInUse;
+                    item.ExistingOutput = busy;
+                    item.Reason = "in use in the output folder (" + System.IO.Path.GetFileName(busy) + " is open in another program): can't check it, try again later";
+                }
+                else if (good != null)
                 {
                     item.State = V4BatchState.AlreadyConverted;
-                    item.Reason = "already in the output folder";
+                    item.ExistingOutput = good;
+                    item.Reason = "already in the output folder" + (LogFinder.PathEquals(good, item.OutputPath) ? "" : " (as " + System.IO.Path.GetFileName(good) + ")");
                 }
-                else
+                else if (tried.Count > 0)
                 {
                     item.State = V4BatchState.DamagedOutput;
-                    item.Reason = "the file in the output folder is damaged (" + damage + "): tick Replace to convert it again";
-                    AppLog.Warn("A damaged v4.0 file is in the output folder: " + item.OutputPath + " (" + damage + ")", null, "Log", item.Path, "Target", item.OutputPath);
+                    item.Reason = "damaged in the output folder (" + damage + "): it will be converted again as " + System.IO.Path.GetFileName(FileUtil.NextNumbered(item.OutputPath));
+                    AppLog.Warn("A damaged v4.0 file is in the output folder: " + tried[tried.Count - 1] + " (" + damage + ")", null, "Log", item.Path, "Target", item.OutputPath);
                 }
+                else item.State = V4BatchState.Convert;
             }
             else item.State = V4BatchState.Convert;
             return item;
@@ -198,17 +236,59 @@ namespace TrajectoryLogTools.Core
         /// or it is shorter or longer than its header says (a write that failed part-way). The header and
         /// length are checked, not every byte, so a long list stays quick.
         /// </summary>
-        static string Damage(string output)
+        /// <summary>
+        /// Null when the v4.0 file already in the output folder is whole, otherwise what is wrong:
+        /// no "VOSTL" signature (not a log), a size other than its header says (cut short, or too
+        /// long), or a checksum (CRC) that doesn't match its contents (corrupted anywhere in it).
+        /// The checksum needs the whole file, so its result is kept per file for the session and
+        /// reused while the file's size and time are unchanged (a refresh doesn't read them all again).
+        /// </summary>
+        static string Damage(string output) { bool inUse; return Damage(output, out inUse); }
+
+        /// <summary>
+        /// As Damage; <paramref name="inUse"/> is set (and null returned) when the file is open in another
+        /// program and can't be read just now: that says nothing about the file, so it isn't damage.
+        /// </summary>
+        static string Damage(string output, out bool inUse)
         {
+            inUse = false;
             try
             {
                 LogHeader h = LogHeader.Read(output);
                 if (!h.IsComplete)
                     return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:N0} of the {1:N0} bytes its header says", h.FileLength, h.ExpectedLength);
-                return null;
+                return ChecksumProblem(output);
             }
+            catch (Exception ex) when (FailureText.IsInUse(ex)) { inUse = true; return null; }
             catch (Exception ex) { return "can't be read: " + ex.Message; }
         }
+
+
+        sealed class Checked { public long Length; public DateTime Written; public string Problem; }
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Checked> CheckedFiles =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, Checked>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Null when the file's checksum (CRC, its last 2 bytes) matches its contents; otherwise what is wrong.</summary>
+        static string ChecksumProblem(string path)
+        {
+            var fi = new FileInfo(path);
+            Checked c;
+            if (CheckedFiles.TryGetValue(fi.FullName, out c) && c.Length == fi.Length && c.Written == fi.LastWriteTimeUtc) return c.Problem;
+            byte[] b = File.ReadAllBytes(fi.FullName);
+            string problem = null;
+            if (b.Length < TrajectoryLog.CrcBytes) problem = "too short for a checksum";
+            else
+            {
+                ushort stored = (ushort)(b[b.Length - 2] | (b[b.Length - 1] << 8));
+                if (Crc16.Detect(b, b.Length - TrajectoryLog.CrcBytes, stored) == null) problem = "its checksum doesn't match its contents";
+            }
+            AppLog.Debug("Checksum of " + fi.FullName + ": " + (problem ?? "OK"));
+            CheckedFiles[fi.FullName] = new Checked { Length = fi.Length, Written = fi.LastWriteTimeUtc, Problem = problem };
+            return problem;
+        }
+
+        /// <summary>Tests only: forget the checksums kept for this session.</summary>
+        internal static void ForgetChecksums() { CheckedFiles.Clear(); }
 
         /// <summary>The converter's fixed v4.0 options: TrueBeam, serial number removed, couch axes kept, nothing else.</summary>
         public static ExportOptions Options(bool overwrite)
@@ -218,14 +298,68 @@ namespace TrajectoryLogTools.Core
                 ToV4 = true, ToCsv = false, FullCsv = false, Dump = false, TimeCsv = false,
                 Machine = 0, KeepSerial = false, NewSerial = null, KeepCouch = true,
                 Overwrite = overwrite,
+                RetryAsNewFile = true,
             };
         }
 
-        /// <summary>Converts one log of the plan to v4.0 in its output folder (see <see cref="Options"/>); nothing else is written.</summary>
+        /// <summary>
+        /// Converts one log of the plan to v4.0 in its output folder (see <see cref="Options"/>); nothing
+        /// else is written. When the file already there is damaged (DamagedOutput) it is left, and the log
+        /// is written as a new file (name_2.bin, then name_3.bin, ...), which a program that picked up
+        /// the damaged one sees as new; a write that doesn't read back the same is written again as a
+        /// new file too. Sets the item's FailReason, Detail, Retried and WrittenPath; once converted,
+        /// the item is AlreadyConverted (ticking it again won't write another copy).
+        /// </summary>
         public static ExportOutcome Convert(V4BatchItem item, bool overwrite, List<string> lines)
         {
-            using (AppLog.Scope("Convert to v4.0", "Log", item.Path, "Target", item.OutputPath, "Replace an existing file", overwrite))
-            return Exporter.Run(item.Path, System.IO.Path.GetDirectoryName(item.OutputPath), Options(overwrite), lines);
+            item.FailReason = ""; item.Detail = ""; item.Retried = false; item.WrittenPath = "";
+            if (string.IsNullOrEmpty(item.OutputPath))
+            {
+                lines?.Add("FAIL " + item.FileName + ": no output folder chosen");
+                item.FailReason = "no output folder"; item.Detail = "No output folder was chosen.";
+                return ExportOutcome.Failed;
+            }
+            // A damaged file already there (one this program may have picked up) stays; the log is
+            // written as a new file (name_2.bin, ...), which a program watching the folder will see.
+            string target = item.State == V4BatchState.DamagedOutput ? FileUtil.NextNumbered(item.OutputPath) : item.OutputPath;
+            ExportOptions o = Options(overwrite);
+            o.OutputFileName = System.IO.Path.GetFileName(target);
+            var errors = new List<Exception>();
+            var mine = new List<string>();
+            ExportOutcome outcome;
+            using (AppLog.Scope("Convert to v4.0", "Log", item.Path, "Target", target, "Replace an existing file", overwrite))
+                outcome = Exporter.Run(item.Path, System.IO.Path.GetDirectoryName(item.OutputPath), o, mine, errors);
+            lines?.AddRange(mine);
+            string ok = mine.FirstOrDefault(l => l.StartsWith("OK", StringComparison.Ordinal));
+            int arrow = ok == null ? -1 : ok.IndexOf(" -> ", StringComparison.Ordinal);
+            if (arrow > 0) item.WrittenPath = ok.Substring(arrow + 4).Trim();
+            string retried = mine.Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("NOTE: " + FileUtil.RetriedNote, StringComparison.Ordinal));
+            if (retried != null)
+            {
+                item.Retried = true;
+                item.Detail = retried.Substring(("NOTE: " + FileUtil.RetriedNote).Length);
+            }
+            if (outcome == ExportOutcome.Done)
+            {
+                item.State = V4BatchState.AlreadyConverted;
+                item.ExistingOutput = item.WrittenPath.Length > 0 ? item.WrittenPath : target;
+                item.Reason = "already in the output folder" + (LogFinder.PathEquals(item.ExistingOutput, item.OutputPath) ? "" : " (as " + System.IO.Path.GetFileName(item.ExistingOutput) + ")");
+            }
+            if (outcome == ExportOutcome.Failed)
+            {
+                Exception ex = errors.FirstOrDefault();
+                item.FailReason = ex != null ? FailureText.Short(ex) : "see the app log";
+                item.Detail = ex != null ? ex.Message : mine.FirstOrDefault(l => l.StartsWith("FAIL", StringComparison.Ordinal)) ?? "";
+                // It left a damaged file behind: converting it again (in this session too) writes a new one.
+                bool busy;
+                if (item.State == V4BatchState.Convert && File.Exists(item.OutputPath) && Damage(item.OutputPath, out busy) != null && !busy)
+                {
+                    item.State = V4BatchState.DamagedOutput;
+                    item.Reason = "damaged in the output folder (the last conversion failed): it will be converted again as " +
+                                  System.IO.Path.GetFileName(FileUtil.NextNumbered(item.OutputPath));
+                }
+            }
+            return outcome;
         }
     }
 }

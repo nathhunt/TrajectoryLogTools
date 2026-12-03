@@ -38,7 +38,7 @@ namespace TrajectoryLogTools.Core
 
         static string OutputFile(string input, bool folderInput, Options opt, string defaultSubfolder)
         {
-            string name = Path.GetFileName(input);
+            string name = string.IsNullOrEmpty(opt.OutputFileName) ? Path.GetFileName(input) : opt.OutputFileName;
             string output;
             if (opt.Output == null)
                 output = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(input)), defaultSubfolder, name);
@@ -73,7 +73,13 @@ namespace TrajectoryLogTools.Core
 
             var notes = new List<string>();
             byte[] converted = V4Converter.Convert(log, opt, notes);
-            Unverified(notes, FileUtil.WriteVerified(output, converted, opt.Overwrite));
+            if (opt.RetryAsNewFile)
+            {
+                string written;
+                Unverified(notes, FileUtil.WriteVerifiedNewFileOnRetry(output, converted, opt.Overwrite, out written));
+                output = written;   // the OK line names the file that holds it
+            }
+            else Unverified(notes, FileUtil.WriteVerified(output, converted, opt.Overwrite));
 
             if (csvPath != null)
             {

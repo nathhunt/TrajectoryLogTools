@@ -221,8 +221,9 @@ app** (or the folder set in Settings), so all the logs of a deployed copy are in
   * the Windows error code in words (e.g. *5: access denied*, *32: the file is open in another
     program*, *53: the network path was not found*);
   * for a file or folder problem, a check of each path involved, as the user running the app:
-    does it exist, its size and date, read-only or not, and whether this user can create files
-    in its folder.
+    does it exist, its size and date, read-only or not, and whether this user can list its
+    folder. The checks only read: nothing is written to find out (a test file would be left behind
+    where deletes aren't allowed, and creating one says nothing about overwriting or deleting).
 
   File operations say which file and which step failed (e.g. *Could not write X (while trying to
   write 3,957,922 bytes to X)*), and the message on screen says the details are in the log.
@@ -261,8 +262,8 @@ app** (or the folder set in Settings), so all the logs of a deployed copy are in
   (in file names and messages), and in a shared folder everyone with access can read them.
 * **Settings for everyone are locked:** settings that apply to everyone using a copy of an app
   (all of the converter's Settings; the main app's Logs section) are greyed out until **Unlock to
-  edit** is pressed, so they aren't changed by accident. Unlocking is logged, and says at once if
-  this user can't save them (the app's folder isn't writable for them). The converter's Save works
+  edit** is pressed, so they aren't changed by accident. Unlocking is logged; if this user can't
+  save them (the app's folder isn't writable for them), Save says so. The converter's Save works
   only while unlocked; the main app's personal settings (theme, angles, tolerances) are never locked.
 * **Settings:** the converter keeps the log folder, retention and debug logging in its settings file; the main
   app in `TrajectoryLogTools.settings.json` beside it (for everyone; the rest of its settings are
@@ -289,9 +290,19 @@ v5.1 logs to v4.0 and nothing else:
 * **The list** shows, compactly, every log that will be converted (treated, patient · plan ·
   fields, file, subfolder), each with a tick to leave it out, and a count. Logs that won't be
   converted are hidden unless asked for, with the reason: already v4.0, already in the output
-  folder, a **damaged** file in the output folder (shorter than its header says, or unreadable:
-  tick *Replace* to convert it again), same file name as another log in the list, can't be read,
-  the output folder is the log's own folder, or a kV imaging (CBCT) log.
+  folder, same file name as another log in the list, can't be read,
+  the output folder is the log's own folder, or a kV imaging (CBCT) log. A log whose file in the
+  output folder is **damaged** (no "VOSTL" signature, a size other than its header says, or a
+  checksum (CRC) that doesn't match its contents, which catches corruption anywhere in the file) is
+  listed and ticked as *Damaged: will redo*. Converting it again leaves the damaged file and writes
+  a **new file** with the attempt number after the name, e.g. `…_20261202083502_2.bin`, then `_3`,
+  … (without *Replace*, which would rewrite every log already converted). A program watching the
+  folder that picks a file up once and doesn't notice it change (e.g. Mobius) sees the new file. A
+  log counts as converted when its file, or any numbered attempt at it, is whole, so it isn't
+  written again on the next listing. A file that is only **open in another program** (e.g. being
+  read by Mobius) can't be checked; it is listed as *In use: can't check*, not ticked and never
+  called damaged, so it isn't written again as a needless numbered copy. The checksum needs the whole file, so each file is read once
+  per session and checked again only when its size or time changes.
 * **Leave out kV imaging (CBCT) logs** (on by default; the default is in Settings): a log with no
   planned MU (every field's MU and the metadata's Original MU are 0) whose energy is kV (Halcyon
   writes `Energy: 0k`) or whose plan, beam or field name contains "CBCT". A treatment log always
@@ -306,10 +317,15 @@ v5.1 logs to v4.0 and nothing else:
   them (Write without Modify, as a drop folder often is). Safeguards: a file is only created if it
   isn't there yet (unless *Replace*, which overwrites it in place); it is locked while being
   written, so nothing else can open it half-written; it is written through and flushed to the
-  disk or server; then it is read back and compared byte for byte. If a write fails part-way, the
-  incomplete file is removed if that is allowed; if not, the error says it is there and that it
-  must be removed or converted again with *Replace* (and the list shows it as damaged). A file
-  that can't be read back (no read permission) is reported as written but not checked.
+  disk or server; then it is read back and compared byte for byte. If it doesn't read back the
+  same, it is written again and checked again: by the converter as a new file (`…_2.bin`, see
+  above), by the main app in place (that needs only write access). The log is then *Converted
+  (retried)*, with what the first read-back was (e.g. "read back as zeros") and the file it is in.
+  If the second write doesn't read back the same either, it fails (*Failed: read-back mismatch*)
+  and the files are left where they are, damaged; the app log says what was read back (all zeros,
+  or which bytes differ). **Nothing is ever deleted**: a drop folder may not allow it, and some shares
+  report a delete as done without doing it. A file that can't be read back (no read permission) is
+  reported as written but not checked.
 * **Converting:** From and To fold to one line (where from, the filter, where to), so the list
   has the room. A thin bar runs across above the buttons and the status sits beside them:
   "Converting 3 of 7… 43 % · 2 converted · 0 failed" (the tooltip names the file). The list keeps
@@ -323,6 +339,14 @@ v5.1 logs to v4.0 and nothing else:
   tooltip has the app log's path) or grey when cancelled. The taskbar button turns red if any
   failed, and flashes if the window isn't in front. From and To stay folded until **Edit** or ✕
   (or a change such as a tick) closes the result.
+* **Failures and retrying:** a failed log's status says why in a few words (*Failed: read-back
+  mismatch*, *access denied*, *file in use*, *network path not found*, …). Selecting the row shows
+  the full message under it, with **Copy** and **Retry this log**. After a conversion with
+  failures the main button becomes **↻ Retry N failed**: it converts just those again, as new
+  numbered files where they left a damaged one (no *Replace* needed, the good files aren't
+  touched), and the result is updated
+  ("Finished: 16 logs converted · 1 on retry"). If the app was closed instead, the next listing
+  shows the log as *Damaged: will redo*.
 * **What is written:** the v4.0 log only, always the same way: machine specifier TrueBeam (0),
   serial number removed, couch axes kept, everything else in the header (patient, plan, field
   names, metadata) as it is. No time-axis file, CSV or run log.
@@ -377,6 +401,17 @@ The first build downloads packages from nuget.org. `global.json` asks for a .NET
 | Tests | **Test > Run All Tests** | **Run Task** > *test* | `dotnet test tests/TrajectoryLogTools.Tests` |
 | Tests with coverage | | **Run Task** > *test with coverage* | `dotnet test tests/TrajectoryLogTools.Tests --collect:"XPlat Code Coverage" --settings tests/coverage.runsettings` |
 | Publish (deploy folder) | Right-click **TrajectoryLogTools.App > Publish** > *Deploy* > **Publish** | **Run Task** > *publish* | `dotnet publish src/TrajectoryLogTools.App -p:PublishProfile=Deploy` or `scripts\publish.ps1` |
+
+**Before deploying a new version, run the tests.** One of them is a safety check on the
+converter's output: `V4OutputGoldenTests` converts a set of v5.1 logs (simulated VMAT and IMRT
+deliveries, and a whole machine-style log) the way the converter app does, and checks that each
+v4.0 file written is **byte for byte** what the released version 1.1.3 wrote (SHA-256 in
+`tests/TrajectoryLogTools.Tests/Golden/v4_sha256.txt`). It also checks that a write retried as a new
+file (`…_2.bin`) and a damaged file redone hold exactly the same bytes. If it fails, the
+converter's output has changed: don't deploy until the change is understood. Only update the
+hashes for an intended change that has been checked, e.g. by having the receiving software
+analyse the new output, and say why in the commit. (To make them again: set
+`TLT_WRITE_V4_GOLDEN` to a file and run that test; it writes the hashes instead of checking them.)
 
 Publishing writes two separate folders. Each is self-contained (its own copy of the .NET 10
 runtime), so either one can be deployed, moved or removed without the other:

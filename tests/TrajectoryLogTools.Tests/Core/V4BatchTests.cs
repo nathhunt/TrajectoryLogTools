@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -112,11 +113,36 @@ namespace TrajectoryLogTools.Tests
                 V4BatchItem damaged = V4Batch.PlanOne(log, outDir, false);
                 Assert.Equal(V4BatchState.DamagedOutput, damaged.State);
                 Assert.Contains("damaged", damaged.Reason);
-                Assert.Contains("tick Replace", damaged.Reason);
+                Assert.True(damaged.WillConvert);                       // converted again, without Replace
 
                 // not a log at all
                 File.WriteAllBytes(first.OutputPath, new byte[] { 1, 2, 3 });
                 Assert.Equal(V4BatchState.DamagedOutput, V4Batch.PlanOne(log, outDir, false).State);
+
+                // converted again without Replace: written as a new file (A_..._2.bin), the damaged one stays
+                V4BatchItem redo = V4Batch.PlanOne(log, outDir, false);
+                Assert.Equal(V4BatchState.DamagedOutput, redo.State);
+                Assert.EndsWith("it will be converted again as A_20261020081500_2.bin", redo.Reason);
+                Assert.Equal(ExportOutcome.Done, V4Batch.Convert(redo, false, new List<string>()));
+                string second = Path.Combine(outDir, "A_20261020081500_2.bin");
+                Assert.Equal(second, redo.WrittenPath);
+                Assert.Equal(good, File.ReadAllBytes(second));
+                Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(first.OutputPath));   // left as it was
+                Assert.Equal(V4BatchState.AlreadyConverted, redo.State);                          // ticking it again won't write another
+
+                // listed again: converted (as _2), so nothing more is written
+                V4BatchItem listed = V4Batch.PlanOne(log, outDir, false);
+                Assert.Equal(V4BatchState.AlreadyConverted, listed.State);
+                Assert.Equal(second, listed.ExistingOutput);
+                Assert.Equal("already in the output folder (as A_20261020081500_2.bin)", listed.Reason);
+
+                // _2 damaged too: the next attempt is _3
+                File.WriteAllBytes(second, new byte[] { 4, 5, 6 });
+                V4BatchItem third = V4Batch.PlanOne(log, outDir, false);
+                Assert.Equal(V4BatchState.DamagedOutput, third.State);
+                Assert.Equal(ExportOutcome.Done, V4Batch.Convert(third, false, new List<string>()));
+                Assert.Equal(Path.Combine(outDir, "A_20261020081500_3.bin"), third.WrittenPath);
+                Assert.Equal(V4BatchState.AlreadyConverted, V4Batch.PlanOne(log, outDir, false).State);
 
                 // Replace: converted again, in place, and complete
                 V4BatchItem again = V4Batch.PlanOne(log, outDir, true);
@@ -157,6 +183,96 @@ namespace TrajectoryLogTools.Tests
                 // all from one folder: no folder shown
                 Assert.True(V4Batch.PlanFiles(new[] { a, cbct }, outDir, false).All(i => i.RelativeDir == ""));
                 Assert.Empty(V4Batch.PlanFiles(new string[0], outDir, false));
+            }
+        }
+
+        [Fact]
+        public void Convert_ReadBackWrong_RetriedOnce_OrFailsWithShortReason()
+        {
+            using (var dir = new TempDir())
+            {
+                string log = dir.Write("in/A.bin", LogBuilder.V51().Build());
+                string outDir = dir.Sub("out");
+                int reads = 0;
+                FileUtil.ReadBackForTests = p => ++reads == 1 ? new byte[new FileInfo(p).Length] : File.ReadAllBytes(p);
+                try
+                {
+                    V4BatchItem once = V4Batch.PlanOne(log, outDir, false);
+                    Assert.Equal(ExportOutcome.Done, V4Batch.Convert(once, false, new List<string>()));
+                    Assert.True(once.Retried);
+                    Assert.Equal("1st write read back as zeros. Written again as A_2.bin and checked: OK.", once.Detail);
+                    Assert.Equal("", once.FailReason);
+                    Assert.Equal(Path.Combine(outDir, "A_2.bin"), once.WrittenPath);   // a new file, for programs that picked up the first
+
+                    FileUtil.ReadBackForTests = p => new byte[new FileInfo(p).Length];
+                    V4BatchItem twice = V4Batch.PlanOne(log, outDir, true);
+                    Assert.Equal(ExportOutcome.Failed, V4Batch.Convert(twice, true, new List<string>()));
+                    Assert.Equal("read-back mismatch", twice.FailReason);
+                    Assert.StartsWith("Written twice (A.bin, A_3.bin); both read back as zeros. Both left damaged in ", twice.Detail);
+                    Assert.True(File.Exists(Path.Combine(outDir, "A_3.bin")));
+                }
+                finally { FileUtil.ReadBackForTests = null; }
+            }
+        }
+
+        [Fact]
+        public void Plan_CorruptedInside_RightSizeAndHeader_FoundByTheChecksum()
+        {
+            using (var dir = new TempDir())
+            {
+                string log = dir.Write("in/A_20261020081500.bin", LogBuilder.V51().Build());
+                string outDir = dir.Sub("out");
+                V4BatchItem first = V4Batch.PlanOne(log, outDir, false);
+                Assert.Equal(ExportOutcome.Done, V4Batch.Convert(first, false, new List<string>()));
+                Assert.Equal(V4BatchState.AlreadyConverted, V4Batch.PlanOne(log, outDir, false).State);
+
+                // one byte changed in the data: same size, same header
+                byte[] b = File.ReadAllBytes(first.OutputPath);
+                b[b.Length - 10] ^= 0xFF;
+                File.WriteAllBytes(first.OutputPath, b);
+                File.SetLastWriteTimeUtc(first.OutputPath, DateTime.UtcNow.AddMinutes(1));   // a new time: checked again
+                Assert.True(LogHeader.Read(first.OutputPath).IsComplete);
+                V4BatchItem damaged = V4Batch.PlanOne(log, outDir, false);
+                Assert.Equal(V4BatchState.DamagedOutput, damaged.State);
+                Assert.Contains("checksum doesn't match", damaged.Reason);
+
+                // converted again: whole, and the checksum matches
+                Assert.Equal(ExportOutcome.Done, V4Batch.Convert(damaged, false, new List<string>()));
+                Assert.Equal(V4BatchState.AlreadyConverted, V4Batch.PlanOne(log, outDir, false).State);
+            }
+        }
+
+        [Fact]
+        public void OutputInUse_IsNotDamage_RetryAfterwardsWritesTheSameFile_NoNumberedCopy()
+        {
+            using (var dir = new TempDir())
+            {
+                string log = dir.Write("in/A_20261020081500.bin", LogBuilder.V51().Build());
+                string outDir = dir.Sub("out");
+                V4BatchItem first = V4Batch.PlanOne(log, outDir, false);
+                Assert.Equal(ExportOutcome.Done, V4Batch.Convert(first, false, new List<string>()));
+                V4Batch.ForgetChecksums();
+
+                using (new FileStream(first.OutputPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))   // another program has it open
+                {
+                    // listed: in use, not damaged, and not ticked
+                    V4BatchItem listed = V4Batch.PlanOne(log, outDir, false);
+                    Assert.Equal(V4BatchState.OutputInUse, listed.State);
+                    Assert.False(listed.WillConvert);
+
+                    // with Replace: fails (file in use) and is NOT marked damaged
+                    V4BatchItem replace = V4Batch.PlanOne(log, outDir, true);
+                    Assert.Equal(ExportOutcome.Failed, V4Batch.Convert(replace, true, new List<string>()));
+                    Assert.Equal("file in use", replace.FailReason);
+                    Assert.Equal(V4BatchState.Convert, replace.State);
+
+                    // released below; then the retry writes the same file again, no _2
+                    first = replace;
+                }
+                Assert.Equal(ExportOutcome.Done, V4Batch.Convert(first, true, new List<string>()));
+                Assert.Equal(first.OutputPath, first.WrittenPath);
+                Assert.False(File.Exists(Path.Combine(outDir, "A_20261020081500_2.bin")));
+                Assert.Equal(V4BatchState.AlreadyConverted, V4Batch.PlanOne(log, outDir, false).State);
             }
         }
 

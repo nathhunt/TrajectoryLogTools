@@ -1,0 +1,7 @@
+# SHA-256 of the converter's v4.0 output for each case in V4OutputGoldenTests.
+# Made by the released version 1.1.3 (main at bbfeb3c). Change only for an intended, checked change; see V4OutputGoldenTests.
+vmat_A 961db9066021abe0bbbba5408f2339c908a1f20ef3ca0e48c448828687334920
+vmat_B 37c9c7a6f4fa6d5eda6f27d694475d489094cb20b160ab647dbed9384de9cb7e
+imrt_51 3a611620cfcada57366bf27dc1cfb4afc2a6283fefa08bfbdfafaa2f2159206b
+imrt_51_holds 73b253b737dfb7c3b4544da286fd577a414a8b952a2fe29a1e652d5628421cb4
+builder_v51 28293fc6f7a77feeee29b887cc79814310bd6effbca3677401385f66dc8a3287

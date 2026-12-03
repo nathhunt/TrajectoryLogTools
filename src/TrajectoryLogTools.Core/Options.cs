@@ -25,6 +25,13 @@ namespace TrajectoryLogTools.Core
         public string Output;
         public bool Overwrite;
         public bool IgnoreCrc;
+        /// <summary>The output's file name (in the output folder) instead of the input's (e.g. "name_2.bin" for a second attempt).</summary>
+        public string OutputFileName;
+        /// <summary>
+        /// to-v4: if the written file doesn't read back the same, write it again as a new file (name_2.bin)
+        /// rather than over it, for programs that pick up a file once and don't notice it change.
+        /// </summary>
+        public bool RetryAsNewFile;
         // to-v4
         public bool KeepMachineInfo;
         public int? AxisScale;               // also to-v5

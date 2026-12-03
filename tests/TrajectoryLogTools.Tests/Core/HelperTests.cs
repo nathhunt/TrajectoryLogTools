@@ -311,6 +311,96 @@ namespace TrajectoryLogTools.Tests
         }
 
         [Fact]
+        public void WriteVerified_ReadBackWrongOnce_WritesAgain_ChecksOk_NoteSaysSo()
+        {
+            using (var dir = new TempDir())
+            {
+                string path = dir.File("x.bin");
+                byte[] data = { 86, 79, 83, 84, 76, 1, 2, 3 };
+                int reads = 0;
+                FileUtil.ReadBackForTests = p => ++reads == 1 ? new byte[data.Length] : File.ReadAllBytes(p);   // zeros the first time
+                try
+                {
+                    string note = FileUtil.WriteVerified(path, data, false);
+                    Assert.Equal(FileUtil.RetriedNote + "1st write read back as zeros. Rewritten and checked: OK.", note);
+                    Assert.Equal(2, reads);
+                    Assert.Equal(data, File.ReadAllBytes(path));
+                }
+                finally { FileUtil.ReadBackForTests = null; }
+            }
+        }
+
+        [Fact]
+        public void WriteVerified_ReadBackWrongTwice_LeavesTheFile_ShortMessage_NothingDeleted()
+        {
+            using (var dir = new TempDir())
+            {
+                string path = dir.File("x.bin");
+                byte[] data = { 86, 79, 83, 84, 76, 1, 2, 3 };
+                FileUtil.ReadBackForTests = p => new byte[data.Length];
+                try
+                {
+                    var ex = Assert.Throws<WriteCheckException>(() => FileUtil.WriteVerified(path, data, false));
+                    Assert.Equal("Written twice; both read back as zeros. File left damaged at " + Path.GetFullPath(path) + ". Likely a network share problem: retry later.", ex.Message);
+                    Assert.Equal("all 8 bytes read back as zeros", ex.FirstDifference);
+                    Assert.True(File.Exists(path));                       // left there, never deleted
+                    Assert.Equal("read-back mismatch", FailureText.Short(ex));
+                }
+                finally { FileUtil.ReadBackForTests = null; }
+            }
+        }
+
+        [Fact]
+        public void WriteVerifiedNewFileOnRetry_SecondWriteIsANewFile_FirstLeft()
+        {
+            using (var dir = new TempDir())
+            {
+                string path = dir.File("x_20261202083502.bin");
+                byte[] data = { 86, 79, 83, 84, 76, 1, 2, 3 };
+                int reads = 0;
+                FileUtil.ReadBackForTests = p => ++reads == 1 ? new byte[data.Length] : File.ReadAllBytes(p);
+                try
+                {
+                    string written;
+                    string note = FileUtil.WriteVerifiedNewFileOnRetry(path, data, false, out written);
+                    Assert.Equal(dir.File("x_20261202083502_2.bin"), written);
+                    Assert.Equal(FileUtil.RetriedNote + "1st write read back as zeros. Written again as x_20261202083502_2.bin and checked: OK.", note);
+                    Assert.True(File.Exists(path));                                 // the first stays
+                    Assert.Equal(data, File.ReadAllBytes(written));
+                    // the date in the name is still found
+                    DateTime d;
+                    Assert.True(LogFinder.TryDateFromName(written, out d));
+                    Assert.Equal(new DateTime(2026, 12, 2, 8, 35, 2), d);
+                }
+                finally { FileUtil.ReadBackForTests = null; }
+                Assert.Equal(dir.File("x_20261202083502_3.bin"), FileUtil.NextNumbered(path));
+                Assert.Equal(new[] { dir.File("x_20261202083502_2.bin") }, FileUtil.ExistingNumbered(path));
+            }
+        }
+
+        [Fact]
+        public void DescribeDifference_SaysWhatWasReadBack()
+        {
+            byte[] w = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+            Assert.Null(FileUtil.DescribeDifference(w, (byte[])w.Clone()));
+            Assert.Equal("all 10 bytes read back as zeros", FileUtil.DescribeDifference(w, new byte[10]));
+            byte[] r = (byte[])w.Clone(); r[3] = 0xFF; r[5] = 0xEE;
+            Assert.Equal("2 of 10 bytes differ (bytes 3 to 5); written 04 05 06 07 08 09 0A …, read FF 05 EE 07 08 09 0A …", FileUtil.DescribeDifference(w, r));
+            Assert.Equal("5 bytes read, 10 written", FileUtil.DescribeDifference(w, w.Take(5).ToArray()));
+        }
+
+        [Fact]
+        public void FailureText_Short_FewWords()
+        {
+            Assert.Equal("access denied", FailureText.Short(new IOException("Could not write x", new UnauthorizedAccessException("no"))));
+            Assert.Equal("file in use", FailureText.Short(new IOException("in use", unchecked((int)0x80070020))));
+            Assert.Equal("network path not found", FailureText.Short(new IOException("gone", unchecked((int)0x80070035))));
+            Assert.Equal("folder not found", FailureText.Short(new DirectoryNotFoundException("x")));
+            Assert.Equal("not a valid log", FailureText.Short(new InvalidDataException("no VOSTL")));
+            Assert.Equal("file error", FailureText.Short(new IOException("something")));
+        }
+
+        [Fact]
         public void WriteVerified_NeverReplacesUnlessAsked()
         {
             using (var dir = new TempDir())
