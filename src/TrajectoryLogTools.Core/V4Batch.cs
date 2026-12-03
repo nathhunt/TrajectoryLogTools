@@ -311,6 +311,34 @@ namespace TrajectoryLogTools.Core
         /// new file too. Sets the item's FailReason, Detail, Retried and WrittenPath; once converted,
         /// the item is AlreadyConverted (ticking it again won't write another copy).
         /// </summary>
+        /// <summary>
+        /// Converts a log that failed again, deciding as a new listing would: the output folder is
+        /// checked first, so a good file there now (e.g. another copy of the app finished it meanwhile)
+        /// is skipped rather than replaced (unless <paramref name="overwrite"/>), a damaged one is redone
+        /// as a new numbered file, and one in use is reported as in use. Otherwise as Convert.
+        /// </summary>
+        public static ExportOutcome Retry(V4BatchItem item, bool overwrite, List<string> lines)
+        {
+            if (string.IsNullOrEmpty(item.OutputPath)) return Convert(item, overwrite, lines);   // fails: no output folder
+            V4BatchItem now = Describe(item.Path, System.IO.Path.GetDirectoryName(item.OutputPath), overwrite);
+            item.State = now.State;
+            item.Reason = now.Reason;
+            item.ExistingOutput = now.ExistingOutput;
+            if (item.WillConvert) return Convert(item, overwrite, lines);
+            item.Retried = false; item.WrittenPath = "";
+            if (item.State == V4BatchState.AlreadyConverted)
+            {
+                item.FailReason = ""; item.Detail = "";
+                lines?.Add("SKIP " + item.FileName + ": " + item.Reason);
+                return ExportOutcome.Skipped;
+            }
+            item.FailReason = item.State == V4BatchState.OutputInUse ? "file in use"
+                            : item.State == V4BatchState.Unreadable ? "log can't be read" : "can't be converted";
+            item.Detail = "Not converted again: " + item.Reason;
+            lines?.Add("FAIL " + item.FileName + ": " + item.Reason);
+            return ExportOutcome.Failed;
+        }
+
         public static ExportOutcome Convert(V4BatchItem item, bool overwrite, List<string> lines)
         {
             item.FailReason = ""; item.Detail = ""; item.Retried = false; item.WrittenPath = "";
