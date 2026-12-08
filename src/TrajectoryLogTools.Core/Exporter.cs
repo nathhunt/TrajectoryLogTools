@@ -47,6 +47,15 @@ namespace TrajectoryLogTools.Core
 
     public enum ExportOutcome { Done, Skipped, Failed }
 
+    /// <summary>The v4.0 file an export wrote, for a caller that needs it (the converter's list).</summary>
+    public sealed class WrittenFile
+    {
+        /// <summary>The file that holds the log ("" when nothing was written).</summary>
+        public string Path = "";
+        /// <summary>Null, or what happened when it was checked only after a second write (WriteVerified's note, without RetriedNote).</summary>
+        public string RetriedNote;
+    }
+
     /// <summary>What one log's export printed, for the run log.</summary>
     public sealed class ExportRecord
     {
@@ -107,6 +116,12 @@ namespace TrajectoryLogTools.Core
         /// <summary>As Run; the exceptions of what failed are also added to <paramref name="errors"/> (when given).</summary>
         public static ExportOutcome Run(string path, string outDir, ExportOptions j, List<string> lines, List<Exception> errors)
         {
+            return Run(path, outDir, j, lines, errors, null);
+        }
+
+        /// <summary>As Run; <paramref name="v4"/> (when given) is told the v4.0 file written.</summary>
+        public static ExportOutcome Run(string path, string outDir, ExportOptions j, List<string> lines, List<Exception> errors, WrittenFile v4)
+        {
             bool anyOk = false, anyFail = false;
             Action<string, Func<List<string>>> run = (what, f) =>
             {
@@ -139,7 +154,7 @@ namespace TrajectoryLogTools.Core
                 o.TimeCsv = j.TimeCsv;
                 o.MetaEdits = j.MetaEdits;
                 o.SubbeamNames = j.SubbeamNames;
-                run("Write the v4.0 log", () => Commands.RunToV4(path, true, o));
+                run("Write the v4.0 log", () => Commands.RunToV4(path, true, o, v4));
             }
             if (j.ToCsv)
             {

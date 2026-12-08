@@ -57,7 +57,10 @@ namespace TrajectoryLogTools.Core
         /// <summary>Adds WriteVerified's note (written but not read back) to the notes.</summary>
         static void Unverified(List<string> notes, string note) { if (note != null) notes.Add("NOTE: " + note); }
 
-        public static List<string> RunToV4(string input, bool folderInput, Options opt)
+        public static List<string> RunToV4(string input, bool folderInput, Options opt) { return RunToV4(input, folderInput, opt, null); }
+
+        /// <summary>As RunToV4; <paramref name="result"/> (when given) is told the file written and whether it took a second write.</summary>
+        public static List<string> RunToV4(string input, bool folderInput, Options opt, WrittenFile result)
         {
             string name = Path.GetFileName(input);
             string output = OutputFile(input, folderInput, opt, "v4.0");
@@ -73,7 +76,9 @@ namespace TrajectoryLogTools.Core
 
             var notes = new List<string>();
             byte[] converted = V4Converter.Convert(log, opt, notes);
-            Unverified(notes, FileUtil.WriteVerified(output, converted, opt.Overwrite));
+            string note = FileUtil.WriteVerified(output, converted, opt.Overwrite);
+            Unverified(notes, note);
+            string retried = note != null && note.StartsWith(FileUtil.RetriedNote, StringComparison.Ordinal) ? note.Substring(FileUtil.RetriedNote.Length) : null;
 
             if (csvPath != null)
             {
@@ -90,6 +95,7 @@ namespace TrajectoryLogTools.Core
                 notes.Add("Time axis saved to " + csvPath);
             }
 
+            if (result != null) { result.Path = output; result.RetriedNote = retried; }   // as the OK line: only once everything is written
             notes.Insert(0, "OK   " + name + " -> " + output);
             return notes.Select((n, i) => i == 0 ? n : "     " + n).ToList();
         }

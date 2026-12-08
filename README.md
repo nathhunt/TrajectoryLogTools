@@ -344,7 +344,10 @@ v5.1 logs to v4.0 and nothing else:
   mismatch*, *access denied*, *file in use*, *network path not found*, …). Selecting the row shows
   the full message under it, with **Copy** and **Retry this log**. After a conversion with
   failures the main button becomes **↻ Retry N failed**: it converts just those again (no
-  *Replace* needed, the good files aren't touched), and the result is updated
+  *Replace* needed, the good files aren't touched). The output folder is checked again first, so
+  a log whose file is there and whole by then (e.g. another copy of the app wrote it) is skipped,
+  not replaced, unless the conversion was with *Replace*; a damaged one is replaced; one still in
+  use says so. The result is updated
   ("Finished: 16 logs converted · 1 on retry"). If the app was closed instead, the next listing
   shows the log as *Damaged: will redo*.
 * **What is written:** the v4.0 log only, always the same way: machine specifier TrueBeam (0),
