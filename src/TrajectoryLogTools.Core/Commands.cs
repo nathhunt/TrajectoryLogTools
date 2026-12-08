@@ -54,7 +54,7 @@ namespace TrajectoryLogTools.Core
             return output;
         }
 
-        /// <summary>Adds WriteVerified's note (written but not read back) to the notes.</summary>
+        /// <summary>Adds WriteVerified's note, if any (checked only after a second write, or saved but not read back), to the notes.</summary>
         static void Unverified(List<string> notes, string note) { if (note != null) notes.Add("NOTE: " + note); }
 
         public static List<string> RunToV4(string input, bool folderInput, Options opt) { return RunToV4(input, folderInput, opt, null); }

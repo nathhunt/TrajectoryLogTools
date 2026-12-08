@@ -70,9 +70,9 @@ namespace TrajectoryLogTools.Core
         public string Detail { get; set; } = "";
         /// <summary>After Convert: written, but checked only after a second write.</summary>
         public bool Retried { get; set; }
-        /// <summary>After Convert: the file that holds the v4.0 log (OutputPath, or a numbered one such as name_2.bin).</summary>
+        /// <summary>After Convert: the file that holds the v4.0 log (OutputPath; "" when nothing was written).</summary>
         public string WrittenPath { get; set; } = "";
-        /// <summary>When listing: the good v4.0 file already there (OutputPath, or a numbered one such as name_2.bin).</summary>
+        /// <summary>When listing: the good v4.0 file already there (OutputPath, or a numbered copy name_2.bin that version 1.1.4 wrote).</summary>
         public string ExistingOutput { get; set; } = "";
         /// <summary>A kV imaging (CBCT) log (whether or not it is left out).</summary>
         public bool IsKvImaging { get; set; }
@@ -194,7 +194,8 @@ namespace TrajectoryLogTools.Core
             }
             else if (!overwrite)
             {
-                // the log's file and any later attempts at it (name_2.bin, name_3.bin, ...): converted if any is whole
+                // the log's file and any numbered copies of it that version 1.1.4 wrote for a redo
+                // (name_2.bin, name_3.bin, ...): converted if any is whole
                 var tried = new List<string>();
                 if (File.Exists(item.OutputPath)) tried.Add(item.OutputPath);
                 tried.AddRange(FileUtil.ExistingNumbered(item.OutputPath));

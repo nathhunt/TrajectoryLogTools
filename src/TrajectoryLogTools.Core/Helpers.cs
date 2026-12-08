@@ -285,16 +285,20 @@ namespace TrajectoryLogTools.Core
             }
         }
 
-        /// <summary>Writes text (replacing the file), or an IOException that names the file (and what it is) around the original.</summary>
+        /// <summary>
+        /// Writes text, replacing the file, the same way as every other output (WriteVerified: a temporary
+        /// file, read back and checked, then renamed), or an IOException that names the file (and what it
+        /// is) around the original. A byte order mark is written when <paramref name="encoding"/> has one.
+        /// </summary>
         public static void WriteText(string path, string text, Encoding encoding, string what = "the file")
         {
-            try
-            {
-                string dir = Path.GetDirectoryName(Path.GetFullPath(path));
-                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                File.WriteAllText(path, text, encoding);
-            }
-            catch (Exception ex) when (IsFileError(ex))
+            byte[] bom = encoding.GetPreamble();
+            byte[] body = encoding.GetBytes(text);
+            byte[] data = new byte[bom.Length + body.Length];
+            Buffer.BlockCopy(bom, 0, data, 0, bom.Length);
+            Buffer.BlockCopy(body, 0, data, bom.Length, body.Length);
+            try { WriteVerified(path, data, true); }
+            catch (Exception ex) when (IsFileError(ex) && !(ex is WriteCheckException))
             {
                 throw new IOException("Could not write " + what + " " + path + ": " + ex.Message, ex);
             }

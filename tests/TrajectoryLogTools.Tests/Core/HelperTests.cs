@@ -375,6 +375,25 @@ namespace TrajectoryLogTools.Tests
         }
 
         [Fact]
+        public void WriteText_SameSafeWrite_ReplacesTheFile_KeepsTheByteOrderMark()
+        {
+            using (var dir = new TempDir())
+            {
+                string path = Path.Combine(dir.Path, "reports", "r.csv");
+                string checkedFile = null;
+                FileUtil.ReadBackForTests = p => { checkedFile = p; return File.ReadAllBytes(p); };
+                try { FileUtil.WriteText(path, "a,b\r\n", new System.Text.UTF8Encoding(true), "the report"); }
+                finally { FileUtil.ReadBackForTests = null; }
+                Assert.True(FileUtil.IsTempFile(checkedFile));                                   // written and checked as a temporary file
+                Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF, (byte)'a', (byte)',', (byte)'b', 13, 10 }, File.ReadAllBytes(path));
+
+                FileUtil.WriteText(path, "c", new System.Text.UTF8Encoding(false));              // replaces it; no BOM asked for
+                Assert.Equal(new byte[] { (byte)'c' }, File.ReadAllBytes(path));
+                Assert.Equal(new[] { path }, Directory.GetFiles(Path.GetDirectoryName(path)));   // nothing else left
+            }
+        }
+
+        [Fact]
         public void ExistingNumbered_FindsTheCopiesVersion114Wrote()
         {
             using (var dir = new TempDir())

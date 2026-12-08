@@ -140,7 +140,7 @@ namespace TrajectoryLogTools.Tests
                 Assert.Equal("already in the output folder (as A_20261020081500_2.bin)", listed.Reason);
                 File.Delete(second);
 
-                // Replace: converted again, in place, and complete
+                // Replace: converted again (renamed over the file there), and complete
                 V4BatchItem again = V4Batch.PlanOne(log, outDir, true);
                 Assert.Equal(V4BatchState.Convert, again.State);
                 Assert.Equal(ExportOutcome.Done, V4Batch.Convert(again, true, new List<string>()));

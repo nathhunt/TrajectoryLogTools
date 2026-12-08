@@ -310,7 +310,8 @@ v5.1 logs to v4.0 and nothing else:
   long list; *Show From / To* (or Esc) brings them back.
 * **To:** the default output folder, each log keeping its file name. *Replace logs already in
   the output folder* is off by default.
-* **How files are written** (both apps: v4.0 / v5.1 logs, CSVs, dumps): **atomically**, so a
+* **How files are written** (both apps: v4.0 / v5.1 logs, CSVs, dumps, Eclipse MLC files, reports,
+  comparison tables, run logs): **atomically**, so a
   program watching the folder (e.g. Mobius) never sees a file half-written:
   1. the data goes to a temporary file in the same folder, `.name.writing-xxxxxxxx.tmp` (hidden on
      Linux, and not a `.bin`, so a watcher looking for logs ignores it), locked while being

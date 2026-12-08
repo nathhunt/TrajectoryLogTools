@@ -93,8 +93,7 @@ namespace TrajectoryLogTools.Core
                 string file = Path.Combine(g.Key, "TrajectoryLogConversion_" + started.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".log");
                 try
                 {
-                    Directory.CreateDirectory(g.Key);
-                    File.WriteAllText(file, sb.ToString(), System.Text.Encoding.UTF8);
+                    FileUtil.WriteText(file, sb.ToString(), System.Text.Encoding.UTF8, "the run log");
                     written.Add(file);
                 }
                 catch (Exception ex)
