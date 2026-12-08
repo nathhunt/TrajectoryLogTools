@@ -119,30 +119,26 @@ namespace TrajectoryLogTools.Tests
                 File.WriteAllBytes(first.OutputPath, new byte[] { 1, 2, 3 });
                 Assert.Equal(V4BatchState.DamagedOutput, V4Batch.PlanOne(log, outDir, false).State);
 
-                // converted again without Replace: written as a new file (A_..._2.bin), the damaged one stays
+                // converted again without Replace: the damaged file is replaced (renamed over), no numbered copy
                 V4BatchItem redo = V4Batch.PlanOne(log, outDir, false);
                 Assert.Equal(V4BatchState.DamagedOutput, redo.State);
-                Assert.EndsWith("it will be converted again as A_20261020081500_2.bin", redo.Reason);
+                Assert.EndsWith("it will be converted again, replacing it", redo.Reason);
                 Assert.Equal(ExportOutcome.Done, V4Batch.Convert(redo, false, new List<string>()));
-                string second = Path.Combine(outDir, "A_20261020081500_2.bin");
-                Assert.Equal(second, redo.WrittenPath);
-                Assert.Equal(good, File.ReadAllBytes(second));
-                Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(first.OutputPath));   // left as it was
-                Assert.Equal(V4BatchState.AlreadyConverted, redo.State);                          // ticking it again won't write another
+                Assert.Equal(first.OutputPath, redo.WrittenPath);
+                Assert.Equal(good, File.ReadAllBytes(first.OutputPath));
+                Assert.Equal(new[] { first.OutputPath }, Directory.GetFiles(outDir));                // no _2, no temporary file
+                Assert.Equal(V4BatchState.AlreadyConverted, redo.State);                          // ticking it again won't write it again
+                Assert.Equal(V4BatchState.AlreadyConverted, V4Batch.PlanOne(log, outDir, false).State);
 
-                // listed again: converted (as _2), so nothing more is written
+                // a numbered copy written by 1.1.4 still counts as converted, even if the original is damaged
+                File.WriteAllBytes(first.OutputPath, new byte[] { 1, 2, 3 });
+                string second = Path.Combine(outDir, "A_20261020081500_2.bin");
+                File.WriteAllBytes(second, good);
                 V4BatchItem listed = V4Batch.PlanOne(log, outDir, false);
                 Assert.Equal(V4BatchState.AlreadyConverted, listed.State);
                 Assert.Equal(second, listed.ExistingOutput);
                 Assert.Equal("already in the output folder (as A_20261020081500_2.bin)", listed.Reason);
-
-                // _2 damaged too: the next attempt is _3
-                File.WriteAllBytes(second, new byte[] { 4, 5, 6 });
-                V4BatchItem third = V4Batch.PlanOne(log, outDir, false);
-                Assert.Equal(V4BatchState.DamagedOutput, third.State);
-                Assert.Equal(ExportOutcome.Done, V4Batch.Convert(third, false, new List<string>()));
-                Assert.Equal(Path.Combine(outDir, "A_20261020081500_3.bin"), third.WrittenPath);
-                Assert.Equal(V4BatchState.AlreadyConverted, V4Batch.PlanOne(log, outDir, false).State);
+                File.Delete(second);
 
                 // Replace: converted again, in place, and complete
                 V4BatchItem again = V4Batch.PlanOne(log, outDir, true);
@@ -200,16 +196,17 @@ namespace TrajectoryLogTools.Tests
                     V4BatchItem once = V4Batch.PlanOne(log, outDir, false);
                     Assert.Equal(ExportOutcome.Done, V4Batch.Convert(once, false, new List<string>()));
                     Assert.True(once.Retried);
-                    Assert.Equal("1st write read back as zeros. Written again as A_2.bin and checked: OK.", once.Detail);
+                    Assert.Equal("1st write read back as zeros. Rewritten and checked: OK.", once.Detail);
                     Assert.Equal("", once.FailReason);
-                    Assert.Equal(Path.Combine(outDir, "A_2.bin"), once.WrittenPath);   // a new file, for programs that picked up the first
+                    Assert.Equal(once.OutputPath, once.WrittenPath);                       // under its own name: the retry was of the temporary file
+                    Assert.Equal(new[] { once.OutputPath }, Directory.GetFiles(outDir));
 
                     FileUtil.ReadBackForTests = p => new byte[new FileInfo(p).Length];
                     V4BatchItem twice = V4Batch.PlanOne(log, outDir, true);
                     Assert.Equal(ExportOutcome.Failed, V4Batch.Convert(twice, true, new List<string>()));
                     Assert.Equal("read-back mismatch", twice.FailReason);
-                    Assert.StartsWith("Written twice (A.bin, A_3.bin); both read back as zeros. Both left damaged in ", twice.Detail);
-                    Assert.True(File.Exists(Path.Combine(outDir, "A_3.bin")));
+                    Assert.Equal("Written twice; both read back as zeros. Nothing saved as A.bin. Likely a network share problem: retry later.", twice.Detail);
+                    Assert.Equal(new[] { once.OutputPath }, Directory.GetFiles(outDir));   // the good file from before is untouched, no temporary file
                 }
                 finally { FileUtil.ReadBackForTests = null; }
             }
@@ -260,11 +257,18 @@ namespace TrajectoryLogTools.Tests
                     Assert.Equal(V4BatchState.OutputInUse, listed.State);
                     Assert.False(listed.WillConvert);
 
-                    // with Replace: fails (file in use) and is NOT marked damaged
+                    // with Replace: on Windows, renaming over a file another program has open fails (file in use),
+                    // and it is NOT marked damaged. (Linux allows the rename, so there it simply succeeds.)
                     V4BatchItem replace = V4Batch.PlanOne(log, outDir, true);
-                    Assert.Equal(ExportOutcome.Failed, V4Batch.Convert(replace, true, new List<string>()));
-                    Assert.Equal("file in use", replace.FailReason);
-                    Assert.Equal(V4BatchState.Convert, replace.State);
+                    ExportOutcome result = V4Batch.Convert(replace, true, new List<string>());
+                    if (OperatingSystem.IsWindows())
+                    {
+                        Assert.Equal(ExportOutcome.Failed, result);
+                        Assert.Equal("file in use", replace.FailReason);
+                        Assert.Equal(V4BatchState.Convert, replace.State);
+                    }
+                    else Assert.Equal(ExportOutcome.Done, result);
+                    Assert.Empty(Directory.GetFiles(outDir).Where(FileUtil.IsTempFile));   // no temporary file left either way
 
                     // released below; then the retry writes the same file again, no _2
                     first = replace;

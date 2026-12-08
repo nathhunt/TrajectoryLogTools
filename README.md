@@ -294,15 +294,13 @@ v5.1 logs to v4.0 and nothing else:
   the output folder is the log's own folder, or a kV imaging (CBCT) log. A log whose file in the
   output folder is **damaged** (no "VOSTL" signature, a size other than its header says, or a
   checksum (CRC) that doesn't match its contents, which catches corruption anywhere in the file) is
-  listed and ticked as *Damaged: will redo*. Converting it again leaves the damaged file and writes
-  a **new file** with the attempt number after the name, e.g. `…_20261202083502_2.bin`, then `_3`,
-  … (without *Replace*, which would rewrite every log already converted). A program watching the
-  folder that picks a file up once and doesn't notice it change (e.g. Mobius) sees the new file. A
-  log counts as converted when its file, or any numbered attempt at it, is whole, so it isn't
-  written again on the next listing. A file that is only **open in another program** (e.g. being
+  listed and ticked as *Damaged: will redo*; converting it again replaces it (without *Replace*,
+  which would rewrite every log already converted). A numbered copy written by version 1.1.4
+  (`…_20261202083502_2.bin`) still counts: a log is converted when its file or such a copy is
+  whole, so it isn't written again. A file that is only **open in another program** (e.g. being
   read by Mobius) can't be checked; it is listed as *In use: can't check*, not ticked and never
-  called damaged, so it isn't written again as a needless numbered copy. The checksum needs the whole file, so each file is read once
-  per session and checked again only when its size or time changes.
+  called damaged. The checksum needs the whole file, so each file is read once per session and
+  checked again only when its size or time changes.
 * **Leave out kV imaging (CBCT) logs** (on by default; the default is in Settings): a log with no
   planned MU (every field's MU and the metadata's Original MU are 0) whose energy is kV (Halcyon
   writes `Energy: 0k`) or whose plan, beam or field name contains "CBCT". A treatment log always
@@ -312,20 +310,23 @@ v5.1 logs to v4.0 and nothing else:
   long list; *Show From / To* (or Esc) brings them back.
 * **To:** the default output folder, each log keeping its file name. *Replace logs already in
   the output folder* is off by default.
-* **How files are written** (both apps: v4.0 / v5.1 logs, CSVs, dumps): directly under their own
-  name, so it works in a folder where users can create and write files but not rename or delete
-  them (Write without Modify, as a drop folder often is). Safeguards: a file is only created if it
-  isn't there yet (unless *Replace*, which overwrites it in place); it is locked while being
-  written, so nothing else can open it half-written; it is written through and flushed to the
-  disk or server; then it is read back and compared byte for byte. If it doesn't read back the
-  same, it is written again and checked again: by the converter as a new file (`…_2.bin`, see
-  above), by the main app in place (that needs only write access). The log is then *Converted
-  (retried)*, with what the first read-back was (e.g. "read back as zeros") and the file it is in.
-  If the second write doesn't read back the same either, it fails (*Failed: read-back mismatch*)
-  and the files are left where they are, damaged; the app log says what was read back (all zeros,
-  or which bytes differ). **Nothing is ever deleted**: a drop folder may not allow it, and some shares
-  report a delete as done without doing it. A file that can't be read back (no read permission) is
-  reported as written but not checked.
+* **How files are written** (both apps: v4.0 / v5.1 logs, CSVs, dumps): **atomically**, so a
+  program watching the folder (e.g. Mobius) never sees a file half-written:
+  1. the data goes to a temporary file in the same folder, `.name.writing-xxxxxxxx.tmp` (hidden on
+     Linux, and not a `.bin`, so a watcher looking for logs ignores it), locked while being
+     written, and written through and flushed to the disk or server;
+  2. the temporary file is read back and compared byte for byte; if it doesn't read back the same,
+     it is written again and checked again (the log is then *Converted (retried)*, with what the
+     first read-back was, e.g. "read back as zeros");
+  3. only then is it renamed to its real name, in one step. An existing file is replaced only with
+     *Replace* (or when it is damaged).
+
+  If the second write doesn't read back the same either, it fails (*Failed: read-back mismatch*):
+  nothing is saved under the real name, and the app log says what was read back (all zeros, or
+  which bytes differ). After any failure the temporary file is removed, so nothing is left
+  half-written under either name. Renaming and removing need **Modify** permission on the output
+  folder (Write alone isn't enough); without it the error says so. A file that can't be read back
+  (no read permission) is saved but reported as not checked.
 * **Converting:** From and To fold to one line (where from, the filter, where to), so the list
   has the room. A thin bar runs across above the buttons and the status sits beside them:
   "Converting 3 of 7… 43 % · 2 converted · 0 failed" (the tooltip names the file). The list keeps
@@ -342,9 +343,8 @@ v5.1 logs to v4.0 and nothing else:
 * **Failures and retrying:** a failed log's status says why in a few words (*Failed: read-back
   mismatch*, *access denied*, *file in use*, *network path not found*, …). Selecting the row shows
   the full message under it, with **Copy** and **Retry this log**. After a conversion with
-  failures the main button becomes **↻ Retry N failed**: it converts just those again, as new
-  numbered files where they left a damaged one (no *Replace* needed, the good files aren't
-  touched), and the result is updated
+  failures the main button becomes **↻ Retry N failed**: it converts just those again (no
+  *Replace* needed, the good files aren't touched), and the result is updated
   ("Finished: 16 logs converted · 1 on retry"). If the app was closed instead, the next listing
   shows the log as *Damaged: will redo*.
 * **What is written:** the v4.0 log only, always the same way: machine specifier TrueBeam (0),
@@ -406,8 +406,8 @@ The first build downloads packages from nuget.org. `global.json` asks for a .NET
 converter's output: `V4OutputGoldenTests` converts a set of v5.1 logs (simulated VMAT and IMRT
 deliveries, and a whole machine-style log) the way the converter app does, and checks that each
 v4.0 file written is **byte for byte** what the released version 1.1.3 wrote (SHA-256 in
-`tests/TrajectoryLogTools.Tests/Golden/v4_sha256.txt`). It also checks that a write retried as a new
-file (`…_2.bin`) and a damaged file redone hold exactly the same bytes. If it fails, the
+`tests/TrajectoryLogTools.Tests/Golden/v4_sha256.txt`). It also checks that a write that had to be done
+again and a damaged file redone hold exactly the same bytes. If it fails, the
 converter's output has changed: don't deploy until the change is understood. Only update the
 hashes for an intended change that has been checked, e.g. by having the receiving software
 analyse the new output, and say why in the commit. (To make them again: set

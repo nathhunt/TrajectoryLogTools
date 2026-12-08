@@ -64,97 +64,122 @@ namespace TrajectoryLogTools.Core
         }
 
         /// <summary>
-        /// Writes an output file directly under its own name, with safeguards, so it works in a folder
-        /// where users may create and write files but not rename or delete them (Write without Modify,
-        /// as a drop folder is often set up):
-        ///   * created only if it doesn't exist, unless <paramref name="overwrite"/> (then replaced in place);
-        ///   * locked while being written (no other program can open it until it is complete);
-        ///   * written through to the disk / server and flushed before it counts as written;
-        ///   * read back and compared byte for byte; if it doesn't read back the same, written again in
-        ///     place (that needs only write access) and checked again.
-        /// Nothing is ever deleted: on some shares a delete reports success and does nothing, and a
-        /// drop folder may not allow it. A file that still doesn't read back the same after the second
-        /// write is left where it is (the converter lists it as damaged) and a WriteCheckException says
-        /// so. Other failures say which file and which step, in an IOException around the original.
-        /// Returns null when the file was checked; a note starting with <see cref="RetriedNote"/> when
-        /// it was checked only after the second write; or another note when it couldn't be read back
-        /// to check (e.g. no read permission) - written, but unverified.
+        /// Writes an output file so that it only ever appears under its own name complete and checked
+        /// (an atomic write): a program watching the folder (e.g. Mobius) never sees it half-written.
+        ///   * The data goes to a temporary file in the same folder, ".name.writing-xxxxxxxx.tmp" (hidden
+        ///     on Linux, not a .bin, so a watcher looking for logs ignores it), locked while being written
+        ///     and written through to the disk / server and flushed.
+        ///   * The temporary file is read back and compared byte for byte; if it doesn't read back the
+        ///     same, it is written again and checked again (the watcher still sees nothing).
+        ///   * Only then is it renamed to the real name, which happens in one step. An existing file is
+        ///     replaced only if <paramref name="overwrite"/>; otherwise the rename fails if one appeared.
+        /// Renaming and removing the temporary file need Modify permission on the folder; without it
+        /// the error says so. The temporary file is removed when anything fails, so nothing is left
+        /// half-written under either name. A second write that still doesn't read back the same is a
+        /// WriteCheckException (nothing saved under the real name); other failures say which file and
+        /// which step, in an IOException around the original. Returns null when the file was checked;
+        /// a note starting with <see cref="RetriedNote"/> when it was checked only after the second
+        /// write; or another note when it couldn't be read back to check (no read permission) - saved,
+        /// but unverified.
         /// </summary>
         public static string WriteVerified(string path, byte[] data, bool overwrite)
         {
-            string written;
-            return WriteVerified(path, data, overwrite, false, out written);
-        }
-
-        /// <summary>
-        /// As WriteVerified, but when the file doesn't read back the same, the second write goes to a
-        /// new file, <paramref name="path"/> with "_2" (or the next free number) before the extension,
-        /// instead of over the first: a program that has already picked up the first (and won't pick up
-        /// a file again once it has changed) sees a new file. <paramref name="written"/> is the file
-        /// that holds the data in the end.
-        /// </summary>
-        public static string WriteVerifiedNewFileOnRetry(string path, byte[] data, bool overwrite, out string written)
-        {
-            return WriteVerified(path, data, overwrite, true, out written);
-        }
-
-        static string WriteVerified(string path, byte[] data, bool overwrite, bool retryAsNewFile, out string written)
-        {
             string full = Path.GetFullPath(path);
-            written = full;
+            string dir = Path.GetDirectoryName(full);
+            try { if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir); }
+            catch (Exception ex) when (IsFileError(ex)) { throw new IOException("Could not write " + full + " (while trying to create the folder " + dir + "): " + ex.Message, ex); }
+            if (!overwrite && File.Exists(full)) throw new IOException("Output exists (use --overwrite): " + full);
+
+            string temp = TempFor(full);
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            AppLog.Debug("Writing " + data.Length.ToString("N0", CultureInfo.InvariantCulture) + " bytes to " + full + (overwrite ? " (replacing it if it is there)" : " (new file)"));
-            Write(full, data, overwrite);
-
-            string unread;
-            string first = Check(full, data, out unread);
-            if (unread != null) return unread;
-            if (first == null)
+            AppLog.Debug("Writing " + data.Length.ToString("N0", CultureInfo.InvariantCulture) + " bytes to " + temp + ", then renaming it to " + full +
+                         (overwrite ? " (replacing it if it is there)" : " (new file)"));
+            try
             {
-                AppLog.Debug("Written and read back the same: " + full + " (" + clock.ElapsedMilliseconds + " ms)");
-                return null;
-            }
+                Write(temp, data, false);
+                string unread, note = null;
+                string first = Check(temp, data, out unread);
+                if (unread == null && first != null)
+                {
+                    // It didn't read back the same: write the temporary file again (nobody sees it) and check again.
+                    AppLog.Warn("Wrote " + temp + " but it didn't read back the same (" + first + "); writing it again", null, "File", full);
+                    Write(temp, data, true);
+                    string second = Check(temp, data, out unread);
+                    if (unread == null && second != null)
+                    {
+                        AppLog.Warn("Wrote " + temp + " again but it still didn't read back the same (" + second + "); nothing saved as " + full, null, "File", full);
+                        string both = Short(first) == Short(second) ? "both read back " + Short(second) : "1st read back " + Short(first) + ", 2nd " + Short(second);
+                        throw new WriteCheckException(full, "Written twice; " + both + ". Nothing saved as " + Path.GetFileName(full) +
+                                                            ". Likely a network share problem: retry later.", first, second);
+                    }
+                    if (unread == null) note = RetriedNote + "1st write read back " + Short(first) + ". Rewritten and checked: OK.";
+                }
+                if (unread != null) note = unread;
 
-            // It didn't read back the same: write it again (in place, or as a new file) and check again.
-            string again = retryAsNewFile ? NextNumbered(full) : full;
-            AppLog.Warn("Wrote " + full + " but it didn't read back the same (" + first + "); writing it again" +
-                        (retryAsNewFile ? " as " + again : ""), null, "File", full);
-            Write(again, data, !retryAsNewFile);
-            written = again;
-            string second = Check(again, data, out unread);
-            if (unread != null) return unread;
-            if (second == null)
-            {
-                AppLog.Warn("Written again and read back the same: " + again + " (" + clock.ElapsedMilliseconds + " ms)", null, "File", again);
-                return RetriedNote + "1st write read back " + Short(first) + ". " +
-                       (retryAsNewFile ? "Written again as " + Path.GetFileName(again) + " and checked: OK." : "Rewritten and checked: OK.");
+                Rename(temp, full, overwrite);
+                if (new FileInfo(full).Length != data.Length)
+                    throw new IOException("Renamed " + temp + " to " + full + " but it is " + new FileInfo(full).Length.ToString("N0", CultureInfo.InvariantCulture) +
+                                          " bytes, not " + data.Length.ToString("N0", CultureInfo.InvariantCulture) + ".");
+                if (note == null) AppLog.Debug("Written, read back the same and renamed: " + full + " (" + clock.ElapsedMilliseconds + " ms)");
+                else if (note.StartsWith(RetriedNote, StringComparison.Ordinal))
+                    AppLog.Warn("Written again, read back the same and renamed: " + full + " (" + clock.ElapsedMilliseconds + " ms)", null, "File", full);
+                return note;
             }
-            AppLog.Warn("Wrote " + again + " but it still didn't read back the same (" + second + "); it is left there, damaged", null, "File", again);
-            string both = Short(first) == Short(second) ? "both read back " + Short(second) : "1st read back " + Short(first) + ", 2nd " + Short(second);
-            throw new WriteCheckException(again,
-                retryAsNewFile
-                    ? "Written twice (" + Path.GetFileName(full) + ", " + Path.GetFileName(again) + "); " + both + ". Both left damaged in " + Path.GetDirectoryName(full) + ". Likely a network share problem: retry later."
-                    : "Written twice; " + both + ". File left damaged at " + full + ". Likely a network share problem: retry later.",
-                first, second);
+            finally { RemoveTemp(temp); }
         }
 
-        /// <summary>"dir\name_2.bin" for "dir\name.bin" and 2: a later attempt at the same output.</summary>
+        /// <summary>The temporary file for <paramref name="full"/>: ".name.writing-xxxxxxxx.tmp" in the same folder.</summary>
+        static string TempFor(string full)
+        {
+            return Path.Combine(Path.GetDirectoryName(full) ?? "", "." + Path.GetFileNameWithoutExtension(full) + ".writing-" +
+                                Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp");
+        }
+
+        /// <summary>True for a converter / exporter temporary file (".name.writing-xxxxxxxx.tmp").</summary>
+        public static bool IsTempFile(string path)
+        {
+            string n = Path.GetFileName(path) ?? "";
+            return n.StartsWith(".", StringComparison.Ordinal) && n.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && n.Contains(".writing-");
+        }
+
+        static void Rename(string temp, string full, bool overwrite)
+        {
+            try
+            {
+#if NETFRAMEWORK
+                if (overwrite && File.Exists(full)) File.Replace(temp, full, null, true);   // swaps in one step
+                else File.Move(temp, full);
+#else
+                File.Move(temp, full, overwrite);
+#endif
+            }
+            catch (Exception ex) when (IsFileError(ex))
+            {
+                bool denied = ex is UnauthorizedAccessException || (ex.HResult & 0xFFFF) == 5;
+                throw new IOException("Could not rename " + temp + " to " + full + ": " + ex.Message +
+                                      (denied ? " Renaming needs Modify permission on the folder." :
+                                       !overwrite && File.Exists(full) ? " A file of that name appeared meanwhile." : ""), ex);
+            }
+        }
+
+        /// <summary>Removes the temporary file if it is still there (after a failure); logs if it can't.</summary>
+        static void RemoveTemp(string temp)
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception ex) { AppLog.Warn("Couldn't remove the temporary file " + temp + " (it can be deleted)", ex, "File", temp); return; }
+            if (File.Exists(temp)) AppLog.Warn("The temporary file " + temp + " is still there after removing it (it can be deleted)", null, "File", temp);
+        }
+
+        /// <summary>"dir\name_2.bin" for "dir\name.bin" and 2: a numbered copy, as version 1.1.4 wrote for a redo.</summary>
         public static string Numbered(string path, int n)
         {
             return Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetFileNameWithoutExtension(path) + "_" + n.ToString(CultureInfo.InvariantCulture) + Path.GetExtension(path));
         }
 
-        /// <summary>The first of name_2, name_3, ... that doesn't exist yet.</summary>
-        public static string NextNumbered(string path)
-        {
-            for (int n = 2; ; n++)
-            {
-                string p = Numbered(path, n);
-                if (!File.Exists(p)) return p;
-            }
-        }
-
-        /// <summary>The numbered attempts that exist (name_2, name_3, ... up to the first missing one), in order.</summary>
+        /// <summary>
+        /// The numbered copies that exist (name_2, name_3, ... up to the first missing one), in order:
+        /// version 1.1.4 wrote a redo as one; they still count as converted.
+        /// </summary>
         public static List<string> ExistingNumbered(string path)
         {
             var list = new List<string>();
@@ -191,9 +216,7 @@ namespace TrajectoryLogTools.Core
             }
             catch (Exception ex) when (IsFileError(ex))
             {
-                bool partial = (step.StartsWith("write", StringComparison.Ordinal) || step.StartsWith("flush", StringComparison.Ordinal)) && File.Exists(full);
-                throw new IOException("Could not write " + full + " (while trying to " + step + "): " + ex.Message +
-                                      (partial ? " A partial file may be left there; convert it again to replace it." : ""), ex);
+                throw new IOException("Could not write " + full + " (while trying to " + step + "): " + ex.Message, ex);
             }
         }
 
@@ -339,8 +362,8 @@ namespace TrajectoryLogTools.Core
     }
 
     /// <summary>
-    /// A file was written (twice) but didn't read back the same. The file is left where it is
-    /// (nothing is deleted); <see cref="Exception.Message"/> says so in a sentence or two.
+    /// A file was written (twice) but didn't read back the same, so nothing was saved under its name;
+    /// <see cref="Exception.Message"/> says so in a sentence or two.
     /// </summary>
     public sealed class WriteCheckException : IOException
     {

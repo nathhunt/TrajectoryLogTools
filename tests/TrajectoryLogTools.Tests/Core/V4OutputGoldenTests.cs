@@ -15,8 +15,8 @@ namespace TrajectoryLogTools.Tests
     /// made by the released version 1.1.3 (main at bbfeb3c) running this same test with
     /// TLT_WRITE_V4_GOLDEN set to the file to write (see that file's first line).
     ///
-    /// The other tests check that the paths that write a new numbered file (a write that read back
-    /// wrong, a damaged file redone) write exactly the same bytes.
+    /// The other tests check that a write that read back wrong (written again) and a damaged file
+    /// redone (replaced) save exactly the same bytes.
     ///
     /// If this fails, the converter's output has changed. Only update Golden/v4_sha256.txt when the
     /// change is intended, has been checked (e.g. the logs analysed by the receiving software), and the
@@ -61,9 +61,9 @@ namespace TrajectoryLogTools.Tests
                        .Where(l => l.Length > 0 && !l.StartsWith("#")).Select(l => l.Split(' ')).ToDictionary(p => p[0], p => p[1]);
         }
 
-        /// <summary>A write that reads back wrong is written again as name_2.bin: that file must hold exactly the same bytes.</summary>
+        /// <summary>A write that reads back wrong is written again (the temporary file) and saved under its name: exactly the same bytes.</summary>
         [Fact]
-        public void RetriedWrite_NumberedFile_IsTheSameBytes()
+        public void RetriedWrite_IsTheSameBytes()
         {
             var golden = Golden();
             foreach (var c in Cases())
@@ -78,16 +78,16 @@ namespace TrajectoryLogTools.Tests
                         V4BatchItem item = V4Batch.PlanOne(input, outDir, false);
                         Assert.Equal(ExportOutcome.Done, V4Batch.Convert(item, false, new List<string>()));
                         Assert.True(item.Retried);
-                        Assert.EndsWith("_2.bin", item.WrittenPath);
+                        Assert.Equal(item.OutputPath, item.WrittenPath);
                         Assert.Equal(golden[c.Key], Sha256(File.ReadAllBytes(item.WrittenPath)));
                     }
                     finally { FileUtil.ReadBackForTests = null; }
                 }
         }
 
-        /// <summary>A damaged file in the output folder is redone as name_2.bin: that file must hold exactly the same bytes.</summary>
+        /// <summary>A damaged file in the output folder is redone (replaced): exactly the same bytes.</summary>
         [Fact]
-        public void DamagedOutputRedone_NumberedFile_IsTheSameBytes()
+        public void DamagedOutputRedone_IsTheSameBytes()
         {
             var golden = Golden();
             foreach (var c in Cases())
@@ -99,7 +99,7 @@ namespace TrajectoryLogTools.Tests
                     V4BatchItem item = V4Batch.PlanOne(input, outDir, false);
                     Assert.Equal(V4BatchState.DamagedOutput, item.State);
                     Assert.Equal(ExportOutcome.Done, V4Batch.Convert(item, false, new List<string>()));
-                    Assert.EndsWith("_2.bin", item.WrittenPath);
+                    Assert.Equal(item.OutputPath, item.WrittenPath);
                     Assert.Equal(golden[c.Key], Sha256(File.ReadAllBytes(item.WrittenPath)));
                 }
         }

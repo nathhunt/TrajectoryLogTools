@@ -584,13 +584,11 @@ namespace TrajectoryLogTools.Converter
                     case ExportOutcome.Done:
                         row.Outcome = RowOutcome.Converted;
                         row.OnRetry = retry;
-                        bool renamed = item.WrittenPath.Length > 0 && !LogFinder.PathEquals(item.WrittenPath, item.OutputPath);
                         if (item.Retried) { row.Status = "Converted (retried)"; row.StatusKind = "caution"; row.Detail = item.Detail; }
                         else
                         {
                             row.Status = retry ? "Converted (on retry)" : "Converted";
                             row.StatusKind = "ok";
-                            if (renamed) row.Detail = "Written as " + Path.GetFileName(item.WrittenPath) + " (the earlier file is damaged and stays).";
                         }
                         ok++;
                         break;

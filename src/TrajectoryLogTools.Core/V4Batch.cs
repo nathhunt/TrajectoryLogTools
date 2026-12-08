@@ -222,7 +222,7 @@ namespace TrajectoryLogTools.Core
                 else if (tried.Count > 0)
                 {
                     item.State = V4BatchState.DamagedOutput;
-                    item.Reason = "damaged in the output folder (" + damage + "): it will be converted again as " + System.IO.Path.GetFileName(FileUtil.NextNumbered(item.OutputPath));
+                    item.Reason = "damaged in the output folder (" + damage + "): it will be converted again, replacing it";
                     AppLog.Warn("A damaged v4.0 file is in the output folder: " + tried[tried.Count - 1] + " (" + damage + ")", null, "Log", item.Path, "Target", item.OutputPath);
                 }
                 else item.State = V4BatchState.Convert;
@@ -298,17 +298,16 @@ namespace TrajectoryLogTools.Core
                 ToV4 = true, ToCsv = false, FullCsv = false, Dump = false, TimeCsv = false,
                 Machine = 0, KeepSerial = false, NewSerial = null, KeepCouch = true,
                 Overwrite = overwrite,
-                RetryAsNewFile = true,
             };
         }
 
         /// <summary>
         /// Converts one log of the plan to v4.0 in its output folder (see <see cref="Options"/>); nothing
-        /// else is written. When the file already there is damaged (DamagedOutput) it is left, and the log
-        /// is written as a new file (name_2.bin, then name_3.bin, ...), which a program that picked up
-        /// the damaged one sees as new; a write that doesn't read back the same is written again as a
-        /// new file too. Sets the item's FailReason, Detail, Retried and WrittenPath; once converted,
-        /// the item is AlreadyConverted (ticking it again won't write another copy).
+        /// else is written. The file is written as a temporary file, checked, and renamed to its name (see
+        /// FileUtil.WriteVerified), so a program watching the folder never sees it half-written. A
+        /// damaged file already there (DamagedOutput) is replaced. Sets the item's FailReason, Detail,
+        /// Retried and WrittenPath; once converted, the item is AlreadyConverted (ticking it again won't
+        /// write it again).
         /// </summary>
         public static ExportOutcome Convert(V4BatchItem item, bool overwrite, List<string> lines)
         {
@@ -319,15 +318,14 @@ namespace TrajectoryLogTools.Core
                 item.FailReason = "no output folder"; item.Detail = "No output folder was chosen.";
                 return ExportOutcome.Failed;
             }
-            // A damaged file already there (one this program may have picked up) stays; the log is
-            // written as a new file (name_2.bin, ...), which a program watching the folder will see.
-            string target = item.State == V4BatchState.DamagedOutput ? FileUtil.NextNumbered(item.OutputPath) : item.OutputPath;
-            ExportOptions o = Options(overwrite);
-            o.OutputFileName = System.IO.Path.GetFileName(target);
+            // A damaged file already there is replaced (the new one is written beside it and renamed over it).
+            string target = item.OutputPath;
+            bool replace = overwrite || item.State == V4BatchState.DamagedOutput;
+            ExportOptions o = Options(replace);
             var errors = new List<Exception>();
             var mine = new List<string>();
             ExportOutcome outcome;
-            using (AppLog.Scope("Convert to v4.0", "Log", item.Path, "Target", target, "Replace an existing file", overwrite))
+            using (AppLog.Scope("Convert to v4.0", "Log", item.Path, "Target", target, "Replace an existing file", replace))
                 outcome = Exporter.Run(item.Path, System.IO.Path.GetDirectoryName(item.OutputPath), o, mine, errors);
             lines?.AddRange(mine);
             string ok = mine.FirstOrDefault(l => l.StartsWith("OK", StringComparison.Ordinal));
@@ -355,8 +353,7 @@ namespace TrajectoryLogTools.Core
                 if (item.State == V4BatchState.Convert && File.Exists(item.OutputPath) && Damage(item.OutputPath, out busy) != null && !busy)
                 {
                     item.State = V4BatchState.DamagedOutput;
-                    item.Reason = "damaged in the output folder (the last conversion failed): it will be converted again as " +
-                                  System.IO.Path.GetFileName(FileUtil.NextNumbered(item.OutputPath));
+                    item.Reason = "damaged in the output folder (the last conversion failed): it will be converted again, replacing it";
                 }
             }
             return outcome;
