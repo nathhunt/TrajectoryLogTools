@@ -200,7 +200,7 @@ namespace TrajectoryLogTools.Core
                 if (File.Exists(item.OutputPath)) tried.Add(item.OutputPath);
                 tried.AddRange(FileUtil.ExistingNumbered(item.OutputPath));
                 string good = null, damage = null, busy = null;
-                foreach (string t in Enumerable.Reverse(tried))   // the latest attempt first
+                foreach (string t in Enumerable.Reverse(tried))   // the latest copy first
                 {
                     bool inUse;
                     string d = Damage(t, out inUse);
