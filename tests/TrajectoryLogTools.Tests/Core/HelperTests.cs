@@ -299,14 +299,36 @@ namespace TrajectoryLogTools.Tests
         }
 
         [Fact]
-        public void WriteVerified_WritesDirectly_CreatesFolders_NoTempFile()
+        public void WriteVerified_TempFileThenRename_CreatesFolders_NothingElseLeft()
         {
             using (var dir = new TempDir())
             {
                 string path = Path.Combine(dir.Path, "a", "b", "out.bin");
                 Assert.Null(FileUtil.WriteVerified(path, new byte[] { 1, 2, 3 }, false));   // null = read back and checked
                 Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(path));
-                Assert.Equal(new[] { path }, Directory.GetFiles(Path.GetDirectoryName(path)));   // nothing else (no .tmp)
+                Assert.Equal(new[] { path }, Directory.GetFiles(Path.GetDirectoryName(path)));   // the temporary file is gone
+            }
+        }
+
+        [Fact]
+        public void WriteVerified_RealNameAppearsOnlyWhenCheckedAndComplete()
+        {
+            using (var dir = new TempDir())
+            {
+                string path = dir.File("x_20261202083502.bin");
+                byte[] data = { 86, 79, 83, 84, 76, 1, 2, 3 };
+                string checkedFile = null;
+                bool realNameThere = true;
+                FileUtil.ReadBackForTests = p => { checkedFile = p; realNameThere = File.Exists(path); return File.ReadAllBytes(p); };
+                try { Assert.Null(FileUtil.WriteVerified(path, data, false)); }
+                finally { FileUtil.ReadBackForTests = null; }
+                // while it was written and checked, only the temporary file existed: hidden, not a .bin
+                Assert.False(realNameThere);
+                Assert.True(FileUtil.IsTempFile(checkedFile));
+                Assert.StartsWith(".x_20261202083502.writing-", Path.GetFileName(checkedFile));
+                Assert.EndsWith(".tmp", checkedFile);
+                Assert.Equal(dir.Path, Path.GetDirectoryName(checkedFile));        // same folder, so the rename is one step
+                Assert.Equal(data, File.ReadAllBytes(path));
             }
         }
 
@@ -325,13 +347,14 @@ namespace TrajectoryLogTools.Tests
                     Assert.Equal(FileUtil.RetriedNote + "1st write read back as zeros. Rewritten and checked: OK.", note);
                     Assert.Equal(2, reads);
                     Assert.Equal(data, File.ReadAllBytes(path));
+                    Assert.Equal(new[] { path }, Directory.GetFiles(dir.Path));     // one file, under its own name
                 }
                 finally { FileUtil.ReadBackForTests = null; }
             }
         }
 
         [Fact]
-        public void WriteVerified_ReadBackWrongTwice_LeavesTheFile_ShortMessage_NothingDeleted()
+        public void WriteVerified_ReadBackWrongTwice_NothingSavedUnderTheName_TempRemoved()
         {
             using (var dir = new TempDir())
             {
@@ -341,9 +364,10 @@ namespace TrajectoryLogTools.Tests
                 try
                 {
                     var ex = Assert.Throws<WriteCheckException>(() => FileUtil.WriteVerified(path, data, false));
-                    Assert.Equal("Written twice; both read back as zeros. File left damaged at " + Path.GetFullPath(path) + ". Likely a network share problem: retry later.", ex.Message);
+                    Assert.Equal("Written twice; both read back as zeros. Nothing saved as x.bin. Likely a network share problem: retry later.", ex.Message);
                     Assert.Equal("all 8 bytes read back as zeros", ex.FirstDifference);
-                    Assert.True(File.Exists(path));                       // left there, never deleted
+                    Assert.False(File.Exists(path));                       // nothing under its name
+                    Assert.Empty(Directory.GetFiles(dir.Path));             // and the temporary file is removed
                     Assert.Equal("read-back mismatch", FailureText.Short(ex));
                 }
                 finally { FileUtil.ReadBackForTests = null; }
@@ -351,30 +375,36 @@ namespace TrajectoryLogTools.Tests
         }
 
         [Fact]
-        public void WriteVerifiedNewFileOnRetry_SecondWriteIsANewFile_FirstLeft()
+        public void WriteText_SameSafeWrite_ReplacesTheFile_KeepsTheByteOrderMark()
+        {
+            using (var dir = new TempDir())
+            {
+                string path = Path.Combine(dir.Path, "reports", "r.csv");
+                string checkedFile = null;
+                FileUtil.ReadBackForTests = p => { checkedFile = p; return File.ReadAllBytes(p); };
+                try { FileUtil.WriteText(path, "a,b\r\n", new System.Text.UTF8Encoding(true), "the report"); }
+                finally { FileUtil.ReadBackForTests = null; }
+                Assert.True(FileUtil.IsTempFile(checkedFile));                                   // written and checked as a temporary file
+                Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF, (byte)'a', (byte)',', (byte)'b', 13, 10 }, File.ReadAllBytes(path));
+
+                FileUtil.WriteText(path, "c", new System.Text.UTF8Encoding(false));              // replaces it; no BOM asked for
+                Assert.Equal(new byte[] { (byte)'c' }, File.ReadAllBytes(path));
+                Assert.Equal(new[] { path }, Directory.GetFiles(Path.GetDirectoryName(path)));   // nothing else left
+            }
+        }
+
+        [Fact]
+        public void ExistingNumbered_FindsTheCopiesVersion114Wrote()
         {
             using (var dir = new TempDir())
             {
                 string path = dir.File("x_20261202083502.bin");
-                byte[] data = { 86, 79, 83, 84, 76, 1, 2, 3 };
-                int reads = 0;
-                FileUtil.ReadBackForTests = p => ++reads == 1 ? new byte[data.Length] : File.ReadAllBytes(p);
-                try
-                {
-                    string written;
-                    string note = FileUtil.WriteVerifiedNewFileOnRetry(path, data, false, out written);
-                    Assert.Equal(dir.File("x_20261202083502_2.bin"), written);
-                    Assert.Equal(FileUtil.RetriedNote + "1st write read back as zeros. Written again as x_20261202083502_2.bin and checked: OK.", note);
-                    Assert.True(File.Exists(path));                                 // the first stays
-                    Assert.Equal(data, File.ReadAllBytes(written));
-                    // the date in the name is still found
-                    DateTime d;
-                    Assert.True(LogFinder.TryDateFromName(written, out d));
-                    Assert.Equal(new DateTime(2026, 12, 2, 8, 35, 2), d);
-                }
-                finally { FileUtil.ReadBackForTests = null; }
-                Assert.Equal(dir.File("x_20261202083502_3.bin"), FileUtil.NextNumbered(path));
-                Assert.Equal(new[] { dir.File("x_20261202083502_2.bin") }, FileUtil.ExistingNumbered(path));
+                dir.Write("x_20261202083502_2.bin", new byte[] { 1 });
+                dir.Write("x_20261202083502_3.bin", new byte[] { 1 });
+                Assert.Equal(new[] { dir.File("x_20261202083502_2.bin"), dir.File("x_20261202083502_3.bin") }, FileUtil.ExistingNumbered(path));
+                DateTime d;
+                Assert.True(LogFinder.TryDateFromName(dir.File("x_20261202083502_2.bin"), out d));   // the date in the name is still found
+                Assert.Equal(new DateTime(2026, 12, 2, 8, 35, 2), d);
             }
         }
 
@@ -407,12 +437,13 @@ namespace TrajectoryLogTools.Tests
             {
                 string path = dir.Write("out.bin", new byte[] { 9, 9, 9, 9 });
                 var ex = Assert.Throws<IOException>(() => FileUtil.WriteVerified(path, new byte[] { 1 }, false));
-                Assert.Contains("Could not write " + Path.GetFullPath(path) + " (while trying to create", ex.Message);
-                Assert.Contains("it must not exist yet", ex.Message);
+                Assert.Contains("Output exists", ex.Message);
                 Assert.Equal(new byte[] { 9, 9, 9, 9 }, File.ReadAllBytes(path));   // untouched
+                Assert.Equal(new[] { path }, Directory.GetFiles(dir.Path));        // no temporary file left
 
-                Assert.Null(FileUtil.WriteVerified(path, new byte[] { 1 }, true));   // replaced in place
+                Assert.Null(FileUtil.WriteVerified(path, new byte[] { 1 }, true));   // replaced (renamed over it)
                 Assert.Equal(new byte[] { 1 }, File.ReadAllBytes(path));
+                Assert.Equal(new[] { path }, Directory.GetFiles(dir.Path));
             }
         }
 

@@ -70,9 +70,9 @@ namespace TrajectoryLogTools.Core
         public string Detail { get; set; } = "";
         /// <summary>After Convert: written, but checked only after a second write.</summary>
         public bool Retried { get; set; }
-        /// <summary>After Convert: the file that holds the v4.0 log (OutputPath, or a numbered one such as name_2.bin).</summary>
+        /// <summary>After Convert: the file that holds the v4.0 log (OutputPath; "" when nothing was written).</summary>
         public string WrittenPath { get; set; } = "";
-        /// <summary>When listing: the good v4.0 file already there (OutputPath, or a numbered one such as name_2.bin).</summary>
+        /// <summary>When listing: the good v4.0 file already there (OutputPath, or a numbered copy name_2.bin that version 1.1.4 wrote).</summary>
         public string ExistingOutput { get; set; } = "";
         /// <summary>A kV imaging (CBCT) log (whether or not it is left out).</summary>
         public bool IsKvImaging { get; set; }
@@ -194,12 +194,13 @@ namespace TrajectoryLogTools.Core
             }
             else if (!overwrite)
             {
-                // the log's file and any later attempts at it (name_2.bin, name_3.bin, ...): converted if any is whole
+                // the log's file and any numbered copies of it that version 1.1.4 wrote for a redo
+                // (name_2.bin, name_3.bin, ...): converted if any is whole
                 var tried = new List<string>();
                 if (File.Exists(item.OutputPath)) tried.Add(item.OutputPath);
                 tried.AddRange(FileUtil.ExistingNumbered(item.OutputPath));
                 string good = null, damage = null, busy = null;
-                foreach (string t in Enumerable.Reverse(tried))   // the latest attempt first
+                foreach (string t in Enumerable.Reverse(tried))   // the latest copy first
                 {
                     bool inUse;
                     string d = Damage(t, out inUse);
@@ -222,7 +223,7 @@ namespace TrajectoryLogTools.Core
                 else if (tried.Count > 0)
                 {
                     item.State = V4BatchState.DamagedOutput;
-                    item.Reason = "damaged in the output folder (" + damage + "): it will be converted again as " + System.IO.Path.GetFileName(FileUtil.NextNumbered(item.OutputPath));
+                    item.Reason = "damaged in the output folder (" + damage + "): it will be converted again, replacing it";
                     AppLog.Warn("A damaged v4.0 file is in the output folder: " + tried[tried.Count - 1] + " (" + damage + ")", null, "Log", item.Path, "Target", item.OutputPath);
                 }
                 else item.State = V4BatchState.Convert;
@@ -298,19 +299,52 @@ namespace TrajectoryLogTools.Core
                 ToV4 = true, ToCsv = false, FullCsv = false, Dump = false, TimeCsv = false,
                 Machine = 0, KeepSerial = false, NewSerial = null, KeepCouch = true,
                 Overwrite = overwrite,
-                RetryAsNewFile = true,
             };
         }
 
         /// <summary>
         /// Converts one log of the plan to v4.0 in its output folder (see <see cref="Options"/>); nothing
-        /// else is written. When the file already there is damaged (DamagedOutput) it is left, and the log
-        /// is written as a new file (name_2.bin, then name_3.bin, ...), which a program that picked up
-        /// the damaged one sees as new; a write that doesn't read back the same is written again as a
-        /// new file too. Sets the item's FailReason, Detail, Retried and WrittenPath; once converted,
-        /// the item is AlreadyConverted (ticking it again won't write another copy).
+        /// else is written. The file is written as a temporary file, checked, and renamed to its name (see
+        /// FileUtil.WriteVerified), so a program watching the folder never sees it half-written. A
+        /// damaged file already there (DamagedOutput) is replaced. Sets the item's FailReason, Detail,
+        /// Retried and WrittenPath; once converted, the item is AlreadyConverted (ticking it again won't
+        /// write it again).
         /// </summary>
         public static ExportOutcome Convert(V4BatchItem item, bool overwrite, List<string> lines)
+        {
+            return ConvertNow(item, overwrite, lines);
+        }
+
+        /// <summary>
+        /// Converts a log that failed again, deciding as a new listing would: the output folder is
+        /// checked first, so a good file there now (e.g. another copy of the app finished it meanwhile,
+        /// and a program watching the folder may have picked it up) is skipped rather than replaced
+        /// (unless <paramref name="overwrite"/>, the batch's own Replace), a damaged one is replaced,
+        /// and one in use is reported as in use with nothing written. Otherwise as Convert.
+        /// </summary>
+        public static ExportOutcome Retry(V4BatchItem item, bool overwrite, List<string> lines)
+        {
+            if (string.IsNullOrEmpty(item.OutputPath)) return ConvertNow(item, overwrite, lines);   // fails: no output folder
+            V4BatchItem now = Describe(item.Path, System.IO.Path.GetDirectoryName(item.OutputPath), overwrite);
+            item.State = now.State;
+            item.Reason = now.Reason;
+            item.ExistingOutput = now.ExistingOutput;
+            if (item.WillConvert) return ConvertNow(item, overwrite, lines);
+            item.Retried = false; item.WrittenPath = "";
+            if (item.State == V4BatchState.AlreadyConverted)
+            {
+                item.FailReason = ""; item.Detail = "";
+                lines?.Add("SKIP " + item.FileName + ": " + item.Reason);
+                return ExportOutcome.Skipped;
+            }
+            item.FailReason = item.State == V4BatchState.OutputInUse ? "file in use"
+                            : item.State == V4BatchState.Unreadable ? "log can't be read" : "can't be converted";
+            item.Detail = "Not converted again: " + item.Reason;
+            lines?.Add("FAIL " + item.FileName + ": " + item.Reason);
+            return ExportOutcome.Failed;
+        }
+
+        static ExportOutcome ConvertNow(V4BatchItem item, bool overwrite, List<string> lines)
         {
             item.FailReason = ""; item.Detail = ""; item.Retried = false; item.WrittenPath = "";
             if (string.IsNullOrEmpty(item.OutputPath))
@@ -319,25 +353,22 @@ namespace TrajectoryLogTools.Core
                 item.FailReason = "no output folder"; item.Detail = "No output folder was chosen.";
                 return ExportOutcome.Failed;
             }
-            // A damaged file already there (one this program may have picked up) stays; the log is
-            // written as a new file (name_2.bin, ...), which a program watching the folder will see.
-            string target = item.State == V4BatchState.DamagedOutput ? FileUtil.NextNumbered(item.OutputPath) : item.OutputPath;
-            ExportOptions o = Options(overwrite);
-            o.OutputFileName = System.IO.Path.GetFileName(target);
+            // A damaged file already there is replaced (the new one is written beside it and renamed over it).
+            string target = item.OutputPath;
+            bool replace = overwrite || item.State == V4BatchState.DamagedOutput;
+            ExportOptions o = Options(replace);
             var errors = new List<Exception>();
             var mine = new List<string>();
+            var written = new WrittenFile();
             ExportOutcome outcome;
-            using (AppLog.Scope("Convert to v4.0", "Log", item.Path, "Target", target, "Replace an existing file", overwrite))
-                outcome = Exporter.Run(item.Path, System.IO.Path.GetDirectoryName(item.OutputPath), o, mine, errors);
+            using (AppLog.Scope("Convert to v4.0", "Log", item.Path, "Target", target, "Replace an existing file", replace))
+                outcome = Exporter.Run(item.Path, System.IO.Path.GetDirectoryName(item.OutputPath), o, mine, errors, written);
             lines?.AddRange(mine);
-            string ok = mine.FirstOrDefault(l => l.StartsWith("OK", StringComparison.Ordinal));
-            int arrow = ok == null ? -1 : ok.IndexOf(" -> ", StringComparison.Ordinal);
-            if (arrow > 0) item.WrittenPath = ok.Substring(arrow + 4).Trim();
-            string retried = mine.Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("NOTE: " + FileUtil.RetriedNote, StringComparison.Ordinal));
-            if (retried != null)
+            item.WrittenPath = written.Path;
+            if (written.RetriedNote != null)
             {
                 item.Retried = true;
-                item.Detail = retried.Substring(("NOTE: " + FileUtil.RetriedNote).Length);
+                item.Detail = written.RetriedNote;
             }
             if (outcome == ExportOutcome.Done)
             {
@@ -355,8 +386,7 @@ namespace TrajectoryLogTools.Core
                 if (item.State == V4BatchState.Convert && File.Exists(item.OutputPath) && Damage(item.OutputPath, out busy) != null && !busy)
                 {
                     item.State = V4BatchState.DamagedOutput;
-                    item.Reason = "damaged in the output folder (the last conversion failed): it will be converted again as " +
-                                  System.IO.Path.GetFileName(FileUtil.NextNumbered(item.OutputPath));
+                    item.Reason = "damaged in the output folder (the last conversion failed): it will be converted again, replacing it";
                 }
             }
             return outcome;
