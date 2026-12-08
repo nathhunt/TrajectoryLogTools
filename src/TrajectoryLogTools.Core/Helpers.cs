@@ -156,10 +156,29 @@ namespace TrajectoryLogTools.Core
             catch (Exception ex) when (IsFileError(ex))
             {
                 bool denied = ex is UnauthorizedAccessException || (ex.HResult & 0xFFFF) == 5;
+                // Windows refuses to rename over a file that another program has open with "access denied",
+                // the same as for a missing permission: tell the two apart, so "in use" isn't reported as
+                // a permission problem.
+                if (denied && overwrite && File.Exists(full) && OpenElsewhere(full))
+                    throw new IOException("Could not replace " + full + ": it is open in another program (e.g. being read). " +
+                                          "It was left as it was; retry when it is closed. (Windows: " + ex.Message + ")", SharingViolation);
                 throw new IOException("Could not rename " + temp + " to " + full + ": " + ex.Message +
                                       (denied ? " Renaming needs Modify permission on the folder." :
                                        !overwrite && File.Exists(full) ? " A file of that name appeared meanwhile." : ""), ex);
             }
+        }
+
+        const int SharingViolation = unchecked((int)0x80070020);   // Windows error 32: in use by another process
+
+        /// <summary>
+        /// True when another program has the file open: opening it with no sharing at all fails then,
+        /// whatever that program shares (only reads; nothing is changed).
+        /// </summary>
+        static bool OpenElsewhere(string path)
+        {
+            try { using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None)) { } return false; }
+            catch (IOException ex) { return FailureText.IsInUse(ex); }
+            catch (UnauthorizedAccessException) { return false; }
         }
 
         /// <summary>Removes the temporary file if it is still there (after a failure); logs if it can't.</summary>
